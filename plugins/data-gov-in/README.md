@@ -1,0 +1,27 @@
+# data.gov.in plugin
+
+India's Open Government Data (`api.data.gov.in`) for Claude Code, through your team's hosted server. Nothing runs on your computer, and there's no key to paste into a settings file.
+
+- **MCP server `data-gov-in`** with two read-only tools: `resource_meta` (a dataset's fields, publisher and last update) and `resource_data` (records, with filters, a field list, sorting and paging).
+- **Skill `data-gov-in:indian-economic-data`**: the workflow and known dataset IDs (mandi prices, CPI-C).
+
+## Install
+
+In a Claude Code session:
+
+```text
+/plugin marketplace add therajsharma/data-gov
+/plugin install data-gov-in@data-gov-in-hosted
+```
+
+## Sign in, once
+
+1. Run `/mcp`, pick `data-gov-in`, and choose to authenticate. Your browser opens.
+2. Approve the connection, then sign in with Google. Use an account from a domain your admin allowed.
+3. Paste your data.gov.in API key when asked. You find it in your account on data.gov.in. It's checked once with data.gov.in, then stored encrypted with your connection.
+
+Claude Code keeps the connection and refreshes it by itself. To use a different key, clear the authentication for `data-gov-in` in `/mcp` and sign in again.
+
+## Claude.ai and the Desktop app
+
+Add the server as a custom connector with the URL `https://data-gov-in-mcp.cf-domain.workers.dev/mcp`. The same sign-in runs in the browser. There the server delivers the skill itself.

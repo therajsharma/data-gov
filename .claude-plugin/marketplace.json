@@ -1,0 +1,14 @@
+{
+  "name": "data-gov-in-hosted",
+  "owner": {
+    "name": "Max"
+  },
+  "description": "Marketplace for the data.gov.in plugin that uses the team's hosted server.",
+  "plugins": [
+    {
+      "name": "data-gov-in",
+      "source": "./plugins/data-gov-in",
+      "description": "India's Open Government Data (data.gov.in): dataset lookup and records, plus an Indian economic data skill."
+    }
+  ]
+}
