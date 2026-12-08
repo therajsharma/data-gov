@@ -2,8 +2,8 @@
 
 India's Open Government Data (`api.data.gov.in`) for Claude Code, through your team's hosted server. Nothing runs on your computer, and there's no key to paste into a settings file.
 
-- **MCP server `data-gov-in`** with two read-only tools: `resource_meta` (a dataset's fields, publisher and last update) and `resource_data` (records, with filters, a field list, sorting and paging).
-- **Skill `data-gov-in:indian-economic-data`**: the workflow and known dataset IDs (mandi prices, CPI-C).
+- **MCP server `data-gov-in`** with three read-only tools: `resource_meta` (a dataset's fields, publisher and last update), `resource_data` (records, with filters, a field list, sorting and paging) and `resource_summary` (counts, medians and other statistics by group, such as prices by state).
+- **Skill `data-gov-in:indian-economic-data`**: the workflow and known dataset IDs (today's mandi prices, mandi price history since 2002, CPI-C).
 
 ## Install
 

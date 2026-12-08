@@ -2,7 +2,7 @@
 
 A Claude plugin that gives Claude read-only access to India's Open Government Data (`api.data.gov.in`), through a hosted server. Nothing runs on your computer.
 
-It adds two tools, one to describe a dataset and one to fetch its records, and a skill, `indian-economic-data`, that knows the main economic datasets such as mandi prices and CPI.
+It adds three tools, one to describe a dataset, one to fetch its records and one to summarize them (counts, medians and other statistics by group, such as prices by state), and a skill, `indian-economic-data`, that knows the main economic datasets such as today's mandi prices, mandi price history since 2002, and CPI.
 
 ## Before you start
 
@@ -60,6 +60,7 @@ New versions arrive when you run `claude plugin update data-gov-in@data-gov-in-h
 - **"data.gov.in refused that key"**: copy the key again from your data.gov.in account page.
 - **The install fails while cloning**: set `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` as above and try again. It makes Claude Code fetch over HTTPS when you have no GitHub SSH key.
 - **data-gov-in shows "Needs authentication"**: run `/mcp` and authenticate, as in "Sign in, once".
+- **A tool call fails with HTTP 521 or 523**: the server couldn't reach data.gov.in for a moment. It already retries by itself, so wait a minute and ask again.
 
 ## Privacy
 
