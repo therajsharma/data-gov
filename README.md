@@ -34,10 +34,10 @@ In the Desktop app's Code tab, you can also click **+** next to the prompt box, 
 1. Start a new Claude Code session.
 2. Type `/mcp`, pick **data-gov-in**, and choose **Authenticate**. Your browser opens.
 3. Click **Continue with Google** and sign in with your work account.
-4. Paste your data.gov.in API key and click **Save and connect**. The key is checked once with data.gov.in, then stored encrypted with your connection.
+4. Paste your data.gov.in API key and click **Save and connect**. The key is checked once with data.gov.in, then saved encrypted against your Google account, so you won't be asked for it again.
 5. Back in Claude, ask something like "What's the latest CPI inflation for India?"
 
-The connection refreshes itself, and lasts 30 days after you last use it. To use a different key, clear the authentication for data-gov-in in `/mcp`, then sign in again.
+The connection refreshes itself, and lasts until you leave it unused for a year. If you ever need to sign in again (a new computer, another Claude app, or after removing the server), it takes one Google click: your saved key is reused. To use a different key or remove yours, clear the authentication for data-gov-in in `/mcp`, sign in again, and tick **Enter a new data.gov.in API key this time** on the first page.
 
 ## claude.ai and the Desktop app's Chat tab
 
@@ -64,7 +64,7 @@ New versions arrive when you run `claude plugin update data-gov-in@data-gov-in-h
 
 ## Privacy
 
-The server keeps your Google email and account id, and your data.gov.in key encrypted with your connection. It logs your email with each tool call, but never your key or what you asked for. Details: <https://data-gov-in-mcp.cf-domain.workers.dev/privacy>
+The server keeps your Google email and account id, and your data.gov.in key, encrypted and saved against your Google account. It logs your email with each tool call, but never your key or what you asked for. Details: <https://data-gov-in-mcp.cf-domain.workers.dev/privacy>
 
 ## Remove it
 

@@ -1,7 +1,7 @@
 {
   "name": "data-gov-in",
   "displayName": "data.gov.in",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "India's Open Government Data (data.gov.in) through your team's hosted server: describe datasets and fetch their records, with a skill that knows the main economic datasets. Sign in with Google and enter your data.gov.in key once, in the browser.",
   "author": {
     "name": "Max"

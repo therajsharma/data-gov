@@ -15,7 +15,7 @@ data.gov.in hosts datasets from Indian government ministries. Each dataset has a
 4. **For the records themselves, call `resource_data`** with filters and a field list. Ask only for the fields the answer uses, and leave out the fields you filter on: they repeat the filter value on every row. Results come as `columns` plus `rows` (one array per record). A call returns at most 1000 records; if `next_offset` is present, page with it. Row order can change between calls, so separately fetched pages may overlap or miss a few rows.
 5. **Cite the source.** Give the dataset title, publisher and `updated_date`. Many datasets are annual and lag by a year or more.
 
-If a call fails with HTTP 521 or 523, the server could not reach data.gov.in for a moment. Wait a few seconds and repeat the same call.
+If a call fails with HTTP 521 or 523, the server could not reach data.gov.in. Wait a few seconds and repeat the call. If it fails again, change it slightly, for example ask for one more record (`limit`) or list the fields in another order: these errors can stick to one exact request.
 
 ## Known resource IDs
 
@@ -28,14 +28,14 @@ If a call fails with HTTP 521 or 523, the server could not reach data.gov.in for
 ## Mandi price data
 
 - **Units.** Prices are ₹ per quintal (100 kg). Some mandis type ₹ per kg by mistake, which shows up as prices far below the usual range (onion modal prices of 0.01 to 13, for example). Leave those out, for example with `min_value` in `resource_summary`.
-- **Varieties.** A commodity covers several products. For onion, "Onion Green" (spring onion) and "Small" (shallots) cost several times more than bulb onion. Filter on `variety`, or group by it, before quoting one onion price.
-- **Market names** carry stray trailing spaces and change over time: Lasalgaon appears as "Lasalgaon" until November 2025 and as "APMC Lasalgaon " from August 2026. `resource_summary` trims spaces when grouping. To filter on a market, look up its exact name for that period first.
+- **Varieties.** A commodity can cover several products. For onion, the "Small" variety (shallots) costs several times more than bulb onion; filter on `variety`, or group by it, before quoting one onion price. "Onion Green" (spring onion) is a separate commodity.
+- **Market names** carry stray trailing spaces and change over time: Lasalgaon appears as "Lasalgaon" until November 2025 and as "APMC Lasalgaon " from August 2026. `resource_summary` trims spaces when grouping. A filter needs the stored name, trailing space included: if a market filter matches nothing, the note lists the stored names that share words with it.
 - **Missing days.** A valid market or state with no records on a date usually just didn't report that day (holidays, for example).
 - **Long-run trends.** The history is too large to read whole. Summarize one date at a time, for example one mid-month weekday per month, with `resource_summary` filtered on Commodity and Arrival_Date. The set of reporting states changes over time (Tamil Nadu's farmer markets joined in late 2023), so compare the same states across years.
 
 ## Notes
 
-- Filters match exact values, for example `{"state": "Punjab"}`. Use values as they appear in the records. Some datasets also match other letter cases, but don't rely on it.
+- Filters match whole values exactly, for example `{"state": "Punjab"}`, including letter case and trailing spaces. (data.gov.in on its own matches words, so "Uttar Pradesh" would also return Madhya Pradesh; the server prevents that.) When nothing matches, the note lists stored values that share words with the one asked for.
 - Dates are `dd/mm/yyyy` text in filters, for example `{"arrival_date": "07/12/2026"}`.
 - Sorting: number fields sort numerically. Date sorting depends on the dataset: `Arrival_Date` in the history dataset sorts in date order, but `arrival_date` in today's dataset sorts alphabetically, which isn't date order. To get one day, filter on the date.
 - Number fields often come back as strings. Convert them before doing any maths.

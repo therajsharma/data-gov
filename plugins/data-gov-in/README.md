@@ -18,9 +18,9 @@ In a Claude Code session:
 
 1. Run `/mcp`, pick `data-gov-in`, and choose to authenticate. Your browser opens.
 2. Approve the connection, then sign in with Google. Use an account from a domain your admin allowed.
-3. Paste your data.gov.in API key when asked. You find it in your account on data.gov.in. It's checked once with data.gov.in, then stored encrypted with your connection.
+3. Paste your data.gov.in API key when asked. You find it in your account on data.gov.in. It's checked once with data.gov.in, then saved encrypted against your Google account, so you only paste it once.
 
-Claude Code keeps the connection and refreshes it by itself. To use a different key, clear the authentication for `data-gov-in` in `/mcp` and sign in again.
+Claude Code keeps the connection and refreshes it by itself; it lasts until it goes unused for a year. To use a different key or remove yours, clear the authentication for `data-gov-in` in `/mcp`, sign in again, and tick the box on the first page.
 
 ## Claude.ai and the Desktop app
 
