@@ -30,6 +30,10 @@ if (!o.base) {
 }
 const base = new URL(o.base).origin;
 const publicUrl = new URL(o["public-url"] ?? base).origin;
+// The OAuth library serves the protected resource metadata, and names it in the 401 challenge, only on the
+// resource's own (canonical) origin, as RFC 9728 requires. A version's preview URL is another origin, so
+// those two checks only apply when the base is the canonical URL: the deploy job runs them on production.
+const canonical = base === publicUrl;
 const results = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -68,6 +72,7 @@ await check("health: the expected version is serving", async () => {
 });
 
 await check("oauth: protected resource metadata names the canonical /mcp", async () => {
+  if (!canonical) return "skipped on a preview URL: served only on the canonical origin";
   const res = await get("/.well-known/oauth-protected-resource/mcp");
   must(res.status === 200, `HTTP ${res.status}`);
   const prm = await res.json();
@@ -90,7 +95,10 @@ await check("mcp: a call without a token gets a Bearer challenge", async () => {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   });
   must(res.status === 401, `HTTP ${res.status}`);
-  must(/^Bearer .*resource_metadata="/.test(res.headers.get("WWW-Authenticate") ?? ""), "no resource_metadata in the challenge");
+  const challenge = res.headers.get("WWW-Authenticate") ?? "";
+  must(/^Bearer /.test(challenge), "no Bearer challenge");
+  if (!canonical) return "resource_metadata not checked on a preview URL";
+  must(/resource_metadata="/.test(challenge), "no resource_metadata in the challenge");
 });
 
 await check("pages: landing and privacy", async () => {
