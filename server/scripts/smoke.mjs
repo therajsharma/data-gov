@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Smoke test of a deployed Worker, from outside, with no sign-in and no data.gov.in key.
-// Used by the release workflow (on the version's preview URL, then on production) and by the monitor.
+// Used by the Release workflow (production, after Cloudflare deploys) and by the Monitor workflow.
 //
 //   node scripts/smoke.mjs --base https://data-gov-in-mcp.cf-domain.workers.dev
 //     [--public-url <canonical origin, default: base>]   where OAuth metadata should point

@@ -1,22 +1,27 @@
-# Releases the server and then the plugin, from a version tag:
-#   1. bump server/package.json (npm version x.y.z --no-git-tag-version) and add a CHANGELOG.md section, merge to main
-#   2. git tag vx.y.z && git push origin vx.y.z
+# Publishes the plugin after Cloudflare has deployed the server.
 #
-# test     -> typecheck, tests, release check (the tag must match the version)
-# upload   -> `wrangler versions upload`: the new version gets its own preview URL and takes no traffic;
-#             smoke-tested there
-# deploy   -> waits for approval (the "production" environment's required reviewer), then sends 100% of
-#             traffic to the new version, smoke-tests production, and rolls back on its own if that fails
-# publish  -> only after a good deploy: rebuilds plugins/data-gov-in from this version, commits it to
-#             main (that is what users' Claude Code updates from), and creates a GitHub release
+# Cloudflare Workers Builds deploys the Worker from main whenever a push changes server/ (Cloudflare
+# dashboard: Workers & Pages > data-gov-in-mcp > Settings > Builds; root directory "server", build watch
+# path "server/*"). No Cloudflare credential is stored in GitHub. This workflow runs on the same pushes:
 #
-# Secrets (environment "production", also readable by "preview"): CLOUDFLARE_API_TOKEN (Workers Scripts:
-# Edit on the one account), CLOUDFLARE_ACCOUNT_ID. Worker secrets (Google client, DATAGOV_KEY_SECRET) stay
-# in Cloudflare: a version upload keeps them, and this workflow never sees them.
+#   1. waits until production's /healthz reports the version in server/package.json (up to 15 minutes)
+#   2. smoke-tests production (sign-in metadata, the Bearer challenge, saved keys on)
+#   3. if that version has no tag yet: rebuilds plugins/data-gov-in from it, commits it to main (what
+#      users' Claude Code updates from), tags vX.Y.Z and creates a GitHub release with its changelog
+#
+# So a plugin is never published before its server is live and checked. If the check fails, nothing is
+# published and an issue is opened. Roll back in the Cloudflare dashboard (Workers & Pages >
+# data-gov-in-mcp > Deployments: choose the previous version, then Rollback), or with `npx wrangler
+# rollback` from a machine signed in to Cloudflare. Once fixed, run this workflow again from the Actions tab.
+#
+# To release: in a pull request, bump server/package.json (npm version x.y.z --no-git-tag-version) and add
+# a "## x.y.z" section to server/CHANGELOG.md. Merging it deploys the server and then publishes the plugin.
 name: Release
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    branches: [main]
+    paths: ["server/**"]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -24,132 +29,87 @@ concurrency:
   cancel-in-progress: false
 env:
   PUBLIC_URL: https://data-gov-in-mcp.cf-domain.workers.dev
+  GH_TOKEN: ${{ github.token }}
 jobs:
-  test:
+  release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: server
-    outputs:
-      version: ${{ steps.check.outputs.version }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
-      - run: npm ci
-      - id: check
-        run: echo "version=$(node scripts/check-release.mjs --tag "$GITHUB_REF_NAME")" >> "$GITHUB_OUTPUT"
-      - run: npm run typecheck
-      - run: npm test
-
-  upload:
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: preview
-    defaults:
-      run:
-        working-directory: server
-    env:
-      VERSION: ${{ needs.test.outputs.version }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-    outputs:
-      version_id: ${{ steps.upload.outputs.version_id }}
-      preview_url: ${{ steps.upload.outputs.preview_url }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
-      - run: npm ci
-      - name: Upload the new version (takes no traffic)
-        id: upload
-        env:
-          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-upload.ndjson
-        run: |
-          npx wrangler versions upload --tag "v$VERSION" --message "Release v$VERSION (${GITHUB_SHA::7})" --preview-alias rc | tee "$RUNNER_TEMP/upload.log"
-          node scripts/wrangler-output.mjs upload "$WRANGLER_OUTPUT_FILE_PATH" "$RUNNER_TEMP/upload.log" >> "$GITHUB_OUTPUT"
-      - name: Smoke test the new version on its preview URL
-        run: >
-          node scripts/smoke.mjs --base "${{ steps.upload.outputs.preview_url }}" --public-url "$PUBLIC_URL"
-          --expect-version "$VERSION" --expect-worker-version "${{ steps.upload.outputs.version_id }}" --wait 60 --saved-keys
-      - name: Can the new version reach data.gov.in? (informational; data.gov.in itself can be down)
-        continue-on-error: true
-        run: node scripts/smoke.mjs --base "${{ steps.upload.outputs.preview_url }}" --public-url "$PUBLIC_URL" --deep
-
-  deploy:
-    needs: [test, upload]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment:
-      name: production
-      url: https://data-gov-in-mcp.cf-domain.workers.dev/healthz
-    defaults:
-      run:
-        working-directory: server
-    env:
-      VERSION: ${{ needs.test.outputs.version }}
-      VERSION_ID: ${{ needs.upload.outputs.version_id }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
-      - run: npm ci
-      - name: Note the version serving now (the one to roll back to)
-        id: before
-        run: |
-          npx wrangler deployments status --json > "$RUNNER_TEMP/before.json"
-          node scripts/wrangler-output.mjs current "$RUNNER_TEMP/before.json" >> "$GITHUB_OUTPUT"
-      - name: Send all traffic to the new version
-        run: npx wrangler versions deploy "$VERSION_ID@100%" --message "Release v$VERSION" -y
-      - name: Smoke test production
-        run: node scripts/smoke.mjs --base "$PUBLIC_URL" --expect-version "$VERSION" --expect-worker-version "$VERSION_ID" --wait 120 --saved-keys
-      - name: Roll back to the previous version
-        if: failure() && steps.before.outputs.previous_version_id != ''
-        run: |
-          npx wrangler rollback "${{ steps.before.outputs.previous_version_id }}" --message "Automatic rollback: v$VERSION failed its production smoke test" -y
-          echo "::error::v$VERSION was rolled back to ${{ steps.before.outputs.previous_version_id }}. The plugin was not published."
-      - name: Production reaches data.gov.in (informational)
-        continue-on-error: true
-        run: node scripts/smoke.mjs --base "$PUBLIC_URL" --deep
-
-  publish:
-    needs: [test, deploy]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: write
-    env:
-      VERSION: ${{ needs.test.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
+      issues: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v6
-        with: { ref: main }
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
-      - name: Build the plugin for this version
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Read the version
+        id: v
+        working-directory: server
+        run: |
+          version=$(node scripts/check-release.mjs --notes-out "$RUNNER_TEMP/notes.md")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "v$version is already released: this run only checks production."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Give Cloudflare time to deploy a change that keeps the same version
+        if: steps.v.outputs.new == 'false' && github.event_name == 'push'
+        run: sleep 180
+      - name: Wait for Cloudflare to deploy it, then smoke-test production
+        run: |
+          node server/scripts/smoke.mjs --base "$PUBLIC_URL" --expect-version "${{ steps.v.outputs.version }}" \
+            --wait 900 --saved-keys | tee "$RUNNER_TEMP/smoke.txt"
+      - name: Does production reach data.gov.in? (informational; data.gov.in itself can be down)
+        continue-on-error: true
+        run: node server/scripts/smoke.mjs --base "$PUBLIC_URL" --deep
+      - name: Build the plugin
+        if: steps.v.outputs.new == 'true'
         working-directory: server
         run: |
           npm ci
-          git fetch --depth 1 origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
-          git checkout "v$VERSION" -- .
-          node scripts/check-release.mjs --tag "v$VERSION" --notes-out "$RUNNER_TEMP/notes.md"
           npm run package -- --url "$PUBLIC_URL"
-      - name: Commit the plugin to main
+      - name: Commit the plugin to main, tag it and create the release
+        if: steps.v.outputs.new == 'true'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
           rm -rf plugins/data-gov-in
           mkdir -p plugins .claude-plugin
           cp -R server/dist/marketplace/plugins/data-gov-in plugins/
           cp server/dist/marketplace/.claude-plugin/marketplace.json .claude-plugin/marketplace.json
-          git add -A plugins .claude-plugin
-          git reset -q -- server
-          git checkout -- server
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A plugins .claude-plugin
           git commit -m "data-gov-in plugin v$VERSION" || echo "plugin unchanged"
+          git fetch origin main
+          git rebase origin/main
           git push origin HEAD:main
-      - name: GitHub release
-        run: gh release create "v$VERSION" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "server/dist/data-gov-in-plugin-$VERSION.zip"
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          gh release create "v$VERSION" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            "server/dist/data-gov-in-plugin-$VERSION.zip"
+      - name: Open an issue
+        if: failure()
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          gh label create release --color B60205 --description "Opened by the Release workflow" --force >/dev/null
+          {
+            echo "The Release workflow failed for v$VERSION ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)). The plugin was not published unless the run shows that step finished."
+            echo
+            echo "If production failed its check, roll back: Cloudflare dashboard > Workers & Pages > data-gov-in-mcp > Deployments, choose the previous version, then Rollback."
+            echo
+            echo '```'
+            grep -v '^{' "$RUNNER_TEMP/smoke.txt" 2>/dev/null || echo "(no smoke test output)"
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          gh issue create --title "Release v$VERSION failed" --label release --body-file "$RUNNER_TEMP/body.md"

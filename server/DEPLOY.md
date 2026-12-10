@@ -121,19 +121,17 @@ api.data.gov.in is hosted by NIC in India and is not behind Cloudflare. When the
 
 Workers Logs have one `tool_call` line per call (with `status` and `attempts` on failures) and an `upstream` line for each data.gov.in request that needed a retry or failed, with the Cloudflare location that took the request (`colo`) and the one the Worker ran in (`run_colo`). If 52x errors persist, filter the logs on `event = upstream`. The next step would be a small relay in India.
 
-## Release with GitHub Actions (from 3.3.0)
+## Release: Cloudflare deploys, GitHub publishes the plugin (from 3.3.0)
 
-With the server in `server/` of the plugin's repository and the workflows in `.github/workflows/`, a release is a tag:
+The server's source lives in `server/` of the plugin's repository, `therajsharma/data-gov`.
 
-1. In a pull request: `npm version x.y.z --no-git-tag-version` in `server/`, add a `## x.y.z` section to `CHANGELOG.md`, merge. CI runs the tests and `scripts/check-release.mjs` on every pull request.
-2. `git tag vx.y.z && git push origin vx.y.z`.
+- **Cloudflare Workers Builds** deploys the Worker from `main` whenever a push changes `server/`. It is set up in the Cloudflare dashboard, under Workers & Pages > data-gov-in-mcp > Settings > Builds, with root directory `server`, build command `npm ci && npm run typecheck`, deploy command `npx wrangler deploy`, and build watch path `server/*`. Cloudflare keeps its own build token, so GitHub holds no Cloudflare credential.
+- **CI** (`.github/workflows/ci.yml`) runs the typecheck, every test, `scripts/check-release.mjs` and a plugin build on every pull request. Merge only when it passes: merging a change under `server/` deploys it.
+- **Release** (`.github/workflows/release.yml`) runs on the same pushes to `main`. It waits until production's `/healthz` reports the version in `server/package.json`, then smoke-tests production with `scripts/smoke.mjs`. If that version has no tag yet, it rebuilds `plugins/data-gov-in` from it, commits it to main (what users' Claude Code updates from), tags `vX.Y.Z` and creates a GitHub release. So the plugin is never published before its server is live and checked. If the check fails, it publishes nothing and opens an issue labelled `release`.
 
-The Release workflow then tests again, uploads the version with `wrangler versions upload` (it takes no traffic, and `preview_urls` gives it its own URL), and smoke-tests that URL with `scripts/smoke.mjs`. The deploy job waits for approval in the `production` environment, sends all traffic to the new version, smoke-tests production, and runs `wrangler rollback` to the version that was serving before if that fails. Only after a good deploy does it rebuild `plugins/data-gov-in` from the tag, commit it to main (what users' Claude Code updates from) and create a GitHub release. So a plugin never points at a server older than itself.
+To release a new version: in a pull request, run `npm version x.y.z --no-git-tag-version` in `server/` and add a `## x.y.z` section to `CHANGELOG.md`. Merge it once CI passes.
 
-One-time setup in the repository's settings:
-
-- Environments `preview` (no reviewers) and `production` (required reviewer: you; deployment tags `v*`). Give both the secrets `CLOUDFLARE_API_TOKEN` (a token with Workers Scripts: Edit on this account only) and `CLOUDFLARE_ACCOUNT_ID`. The Worker's own secrets stay in Cloudflare.
-- If main is protected, allow GitHub Actions to push to it (the plugin commit), or the publish job fails after a good deploy. Re-run it once allowed.
+If main is ever protected, let GitHub Actions push to it (the plugin commit), or the Release workflow fails after a good deploy.
 
 The Monitor workflow runs `scripts/smoke.mjs --deep` every 30 minutes and opens an issue labelled `monitor` when the server fails twice in a row, closing it when it recovers. It runs only while the repository variable `MONITOR` is `on` (Settings > Secrets and variables > Actions > Variables), so it can be paused, and stays off until a server with `/healthz` (3.3.0 or later) is live.
 
@@ -141,4 +139,4 @@ The Monitor workflow runs `scripts/smoke.mjs --deep` every 30 minutes and opens 
 
 ## Roll back
 
-`npx wrangler rollback` returns to the previous version. `npx wrangler delete` removes the Worker. The local stdio server and its plugin (`npm run package` without `--url`) are unaffected either way.
+In the Cloudflare dashboard, Workers & Pages > data-gov-in-mcp > Deployments: choose the previous version, then Rollback. Or run `npx wrangler rollback` from a machine signed in to Cloudflare. A rollback lasts until the next push that changes `server/`. `npx wrangler delete` removes the Worker. The local stdio server and its plugin (`npm run package` without `--url`) are unaffected either way.

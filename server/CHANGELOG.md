@@ -18,8 +18,9 @@ server deploy of the same version.
   dataset search, and where it runs), used by the release workflow and the monitor.
 - Skill: the workflow starts with `search_datasets`; five more known datasets (national accounts, air
   quality, crop production, rainfall, pincodes).
-- Config: `preview_urls` on (each uploaded version is testable before it takes traffic), and the
-  `CF_VERSION_METADATA` binding.
+- Config: `preview_urls` on, and the `CF_VERSION_METADATA` binding.
+- Releases: Cloudflare Workers Builds deploys the server from main; GitHub then checks production and
+  only after that publishes the plugin, tags the version and creates a release.
 
 ## 3.2.1
 
