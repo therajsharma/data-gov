@@ -1,8 +1,8 @@
 {
   "name": "data-gov-in",
   "displayName": "data.gov.in",
-  "version": "3.2.1",
-  "description": "India's Open Government Data (data.gov.in) through your team's hosted server: describe datasets and fetch their records, with a skill that knows the main economic datasets. Sign in with Google and enter your data.gov.in key once, in the browser.",
+  "version": "3.3.0",
+  "description": "India's Open Government Data (data.gov.in) through your team's hosted server: find datasets by topic, describe them, fetch and summarize their records, with a skill that knows the main economic datasets. Sign in with Google and enter your data.gov.in key once, in the browser.",
   "author": {
     "name": "Max"
   },
@@ -17,7 +17,8 @@
       "type": "http",
       "url": "https://data-gov-in-mcp.cf-domain.workers.dev/mcp",
       "headers": {
-        "X-Data-Gov-In-Skills": "off"
+        "X-Data-Gov-In-Skills": "off",
+        "X-Data-Gov-In-Plugin": "3.3.0"
       }
     }
   },

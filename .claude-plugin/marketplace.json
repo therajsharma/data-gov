@@ -8,7 +8,7 @@
     {
       "name": "data-gov-in",
       "source": "./plugins/data-gov-in",
-      "description": "India's Open Government Data (data.gov.in): dataset lookup and records, plus an Indian economic data skill."
+      "description": "India's Open Government Data (data.gov.in): find datasets, fetch and summarize their records, plus an Indian economic data skill."
     }
   ]
 }
