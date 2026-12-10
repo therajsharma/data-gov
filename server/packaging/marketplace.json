@@ -1,0 +1,12 @@
+{
+  "name": "data-gov-in-local",
+  "owner": { "name": "Max" },
+  "description": "Local marketplace for the data.gov.in plugin.",
+  "plugins": [
+    {
+      "name": "data-gov-in",
+      "source": "./plugins/data-gov-in",
+      "description": "India's Open Government Data (data.gov.in): find datasets, fetch and summarize their records, plus an Indian economic data skill."
+    }
+  ]
+}

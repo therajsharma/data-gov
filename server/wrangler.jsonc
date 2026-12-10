@@ -1,0 +1,55 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "data-gov-in-mcp",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  // Required by the OAuth provider when it fetches Client ID Metadata Documents (CIMD):
+  // outbound fetches can only reach public addresses.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "minify": true,
+  // Run the Worker near Delhi, where NIC hosts api.data.gov.in, instead of next to each caller. Callers
+  // come through Anthropic's servers in the US, and from there the Worker's requests to api.data.gov.in
+  // often failed with Cloudflare 521/523. A hostname hint ("api.data.gov.in") didn't move it: run_colo
+  // stayed IAD on 2026-12-09, likely because Cloudflare's HTTP HEAD probes of api.data.gov.in fail. A
+  // region hint (GCP asia-south2, Delhi) pins it there instead. Placement hints are beta.
+  "placement": { "region": "gcp:asia-south2" },
+  // Every uploaded version gets its own URL (<version-prefix>-data-gov-in-mcp.<subdomain>.workers.dev), and
+  // `wrangler versions upload --preview-alias` a stable one, so a release can be smoke-tested before it
+  // takes traffic. Preview URLs are public; this Worker's routes are signed in or public anyway.
+  "preview_urls": true,
+  // The running version's id and tag, reported by /healthz and checked by the release workflow.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  // Bundle the skill's SKILL.md as a string.
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": true, "head_sampling_rate": 1 },
+    // Keep traces OFF: outbound fetch spans record url.full and url.query, and the
+    // data.gov.in key is a query parameter.
+    "traces": { "enabled": false }
+  },
+  // OAuth clients, grants and token hashes. Namespace "data-gov-in-mcp-oauth-kv", created by the first deploy.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "302719a98def40c29494d31dd6eaa16d" }],
+  // Per-user limit on tool calls, per Cloudflare location (approximate by design).
+  "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } }],
+  "vars": {
+    // Set to the canonical URL once it's known (workers.dev or a custom domain).
+    "PUBLIC_URL": "https://data-gov-in-mcp.cf-domain.workers.dev",
+    // Google Workspace domains whose users may sign in, comma-separated, or "*" for any Workspace domain.
+    "ALLOWED_GOOGLE_DOMAINS": "nationfirstpolicy.org,varaheanalytics.com,kamakhyaanalytics.com",
+    // Individual Google accounts allowed whatever their domain (consumer Gmail too), comma-separated.
+    "ALLOWED_EMAILS": "",
+    // Google accounts refused even when their domain is allowed (someone who left), comma-separated.
+    // Checked on every request, so it also cuts off connections that are already signed in.
+    "BLOCKED_EMAILS": "",
+    "ALLOWED_ORIGINS": "",
+    "CACHE_TTL_META_S": "3600",
+    "CACHE_TTL_DATA_S": "1800",
+    // Ceiling on one tool result, in tokens. Claude's apps move results over 25,000 tokens to a file.
+    "MAX_RESULT_TOKENS": "20000"
+  }
+  // Secrets, set with `wrangler secret put`: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and
+  // DATAGOV_KEY_SECRET (at least 32 characters, e.g. `openssl rand -base64 32`), which encrypts each
+  // user's saved data.gov.in key. Without it keys aren't saved; if it changes, users re-enter theirs once.
+  // There is no shared data.gov.in key: each user enters their own at their first sign-in.
+}

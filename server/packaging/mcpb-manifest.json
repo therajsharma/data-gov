@@ -1,0 +1,48 @@
+{
+  "manifest_version": "0.3",
+  "name": "data-gov-in",
+  "display_name": "data.gov.in",
+  "version": "set from package.json",
+  "description": "India's Open Government Data (data.gov.in): describe datasets and fetch their records.",
+  "long_description": "Read-only access to api.data.gov.in, the Indian government's open data API. Look up a dataset's fields and publisher, then fetch records with exact-match filters, a field list, sorting and paging. Includes the indian-economic-data skill, with known dataset IDs for mandi prices (today and history) and CPI. Your API key is asked for at install and kept in the system keychain. The server talks only to api.data.gov.in.",
+  "author": { "name": "Max" },
+  "keywords": ["india", "open-data", "economics", "data.gov.in"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.mjs"],
+      "env": {
+        "DATA_GOV_API_KEY": "${user_config.api_key}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "resource_meta",
+      "description": "Describe a data.gov.in dataset: title, publisher, last update, record count and field ids."
+    },
+    {
+      "name": "resource_data",
+      "description": "Fetch records from a data.gov.in dataset, with filters, a field list, sorting and paging."
+    },
+    {
+      "name": "resource_summary",
+      "description": "Count, median, quartiles, min, max and mean of a number field, grouped by up to 3 fields, over every matching record."
+    }
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": { "node": ">=20.0.0" }
+  },
+  "user_config": {
+    "api_key": {
+      "type": "string",
+      "title": "data.gov.in API key",
+      "description": "Your API key from data.gov.in (sign in there to see it).",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}

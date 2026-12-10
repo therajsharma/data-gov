@@ -1,0 +1,28 @@
+{
+  "name": "data-gov-in",
+  "displayName": "data.gov.in",
+  "version": "set from package.json",
+  "description": "India's Open Government Data (data.gov.in): describe datasets and fetch their records, with a skill that knows the main economic datasets.",
+  "author": { "name": "Max" },
+  "keywords": ["india", "open-data", "economics", "data.gov.in"],
+  "network": { "hosts": ["api.data.gov.in"] },
+  "userConfig": {
+    "api_key": {
+      "type": "string",
+      "title": "data.gov.in API key",
+      "description": "Your API key from data.gov.in (sign in there to see it). Kept in the system keychain, not in a settings file.",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "mcpServers": {
+    "data-gov-in": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/index.mjs"],
+      "env": {
+        "DATA_GOV_API_KEY": "${user_config.api_key}",
+        "DATA_GOV_MCP_SKILLS": "off"
+      }
+    }
+  }
+}

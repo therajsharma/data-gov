@@ -1,0 +1,10 @@
+{
+  // TEST ONLY: the /mcp path without auth and with a fake upstream. Never deploy.
+  "name": "data-gov-in-mcp-test",
+  "main": "test/worker-test.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 12, "period": 60 } }],
+  "vars": { "CACHE_TTL_META_S": "3600", "CACHE_TTL_DATA_S": "1800" }
+}
