@@ -1,0 +1,33 @@
+# Every pull request and push to main: typecheck, the full test suite (Node, and workerd via
+# `wrangler dev` locally, with fakes for Google and data.gov.in), the release check, and a plugin build.
+# Needs no secrets and touches nothing deployed.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: node scripts/check-release.mjs
+      - name: Build the plugin (not published)
+        run: npm run package -- --url https://data-gov-in-mcp.cf-domain.workers.dev

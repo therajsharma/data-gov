@@ -1,0 +1,36 @@
+{
+  "name": "data-gov-in-mcp",
+  "version": "3.3.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server for India Open Government Data (data.gov.in), for Cloudflare Workers and local stdio",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
+    "build": "npm run typecheck && npm run build:stdio && npm run build:worker",
+    "build:stdio": "esbuild src/stdio.ts --bundle --minify --platform=node --format=esm --target=node20 --loader:.md=text --legal-comments=none --outfile=build/index.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "build:worker": "wrangler deploy --dry-run --outdir dist-worker",
+    "test": "node scripts/run-tests.mjs",
+    "bench": "node scripts/run-bench.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "package": "node scripts/package.mjs",
+    "test:live": "npm run build:stdio && node test/stdio-live.mjs build/index.mjs"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
+    "@cloudflare/workers-types": "5.20261203.1",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "wrangler": "4.171.0"
+  }
+}

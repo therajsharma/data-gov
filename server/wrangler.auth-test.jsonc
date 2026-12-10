@@ -1,0 +1,17 @@
+{
+  // TEST ONLY: the real Worker (OAuth, Google sign-in, /mcp) with stand-ins for Google and data.gov.in. Never deploy.
+  "name": "data-gov-in-mcp-auth-test",
+  "main": "test/worker-auth-test.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "auth-test" }],
+  "vars": {
+    "ALLOWED_GOOGLE_DOMAINS": "example.org",
+    "ALLOWED_EMAILS": "friend@gmail.com",
+    "GOOGLE_CLIENT_ID": "test-client.apps.googleusercontent.com",
+    "GOOGLE_CLIENT_SECRET": "test-google-secret",
+    "BLOCKED_EMAILS": "gone@example.org",
+    "DATAGOV_KEY_SECRET": "test-only-secret-0123456789abcdef0123456789"
+  }
+}

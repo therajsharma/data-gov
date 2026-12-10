@@ -1,0 +1,53 @@
+# Every 30 minutes: is the hosted server up, signed-in pages intact, and able to reach data.gov.in?
+# A failure is checked again two minutes later (data.gov.in has short blips); if it is still failing,
+# an issue labelled "monitor" is opened (GitHub emails watchers), or commented on if one is open.
+# When checks pass again, the issue is closed. Uses no secrets.
+# Runs only while the repository variable MONITOR is "on" (set it once 3.3.0, the first version with
+# /healthz, is live; set it to anything else to pause the monitor).
+# GitHub turns scheduled workflows off after 60 days without commits in a public repo; it emails first.
+name: Monitor
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+env:
+  PUBLIC_URL: https://data-gov-in-mcp.cf-domain.workers.dev
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  check:
+    if: vars.MONITOR == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: server/scripts
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - name: Health check (one retry after two minutes)
+        id: smoke
+        continue-on-error: true
+        run: |
+          node server/scripts/smoke.mjs --base "$PUBLIC_URL" --deep --saved-keys > "$RUNNER_TEMP/smoke.txt" && exit 0
+          sleep 120
+          node server/scripts/smoke.mjs --base "$PUBLIC_URL" --deep --saved-keys > "$RUNNER_TEMP/smoke.txt"
+      - name: Open or update the outage issue
+        if: steps.smoke.outcome == 'failure'
+        run: |
+          gh label create monitor --color B60205 --description "Opened by the Monitor workflow" --force >/dev/null
+          { echo "Health check failed at $(date -u '+%Y-%m-%d %H:%M UTC') ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID))."; echo; echo '```'; grep -v '^{' "$RUNNER_TEMP/smoke.txt"; echo '```'; } > "$RUNNER_TEMP/body.md"
+          n=$(gh issue list --label monitor --state open --json number --jq '.[0].number // empty')
+          if [ -z "$n" ]; then gh issue create --title "Hosted data.gov.in server is failing its health check" --label monitor --body-file "$RUNNER_TEMP/body.md"
+          else gh issue comment "$n" --body-file "$RUNNER_TEMP/body.md"; fi
+          exit 1
+      - name: Close the outage issue
+        if: steps.smoke.outcome == 'success'
+        run: |
+          n=$(gh issue list --label monitor --state open --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue close "$n" --comment "Healthy again at $(date -u '+%Y-%m-%d %H:%M UTC')."; fi

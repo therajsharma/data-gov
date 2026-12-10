@@ -1,0 +1,41 @@
+# Changelog
+
+Server (Cloudflare Worker) and Claude Code plugin share one version. A plugin release always follows a
+server deploy of the same version.
+
+## 3.3.0
+
+- New tool `search_datasets`: find data.gov.in datasets by a few words and get their resource IDs,
+  publisher, coverage period and last update. Uses data.gov.in's own catalogue search, needs no API key
+  and costs no quota. Results with every word come first; datasets this server knows well come first,
+  with a note on their quirks. If the search is down, the known datasets that match still answer.
+- `resource_meta` now includes one sample record, so the spelling, units and date format that filters
+  must match are visible before the first query.
+- The datasets this server knows well are listed as an MCP resource (`data-gov-in://datasets/known`).
+- The plugin sends its version (`X-Data-Gov-In-Plugin`). When a plugin is a minor version or more behind
+  the server, the first results of a session carry a notice asking the user to update it.
+- New public `/healthz` (version, and with `?deep=1` whether the Worker reaches api.data.gov.in and the
+  dataset search, and where it runs), used by the release workflow and the monitor.
+- Skill: the workflow starts with `search_datasets`; five more known datasets (national accounts, air
+  quality, crop production, rainfall, pincodes).
+- Config: `preview_urls` on (each uploaded version is testable before it takes traffic), and the
+  `CF_VERSION_METADATA` binding.
+
+## 3.2.1
+
+- Placement moved to the GCP Delhi region (`gcp:asia-south2`); the hostname hint never moved the Worker.
+- Skill: Kerala is stored as "Keralam".
+
+## 3.2.0
+
+- Sign in once: the data.gov.in key is saved encrypted against the Google account, and connections last
+  a year from their last use.
+
+## 3.1.1
+
+- Exact-match filters through the `.keyword` sub-field, close-value hints when nothing matches, retries
+  that rotate the parameter order.
+
+## 3.1.0
+
+- `resource_summary`, compact rows, a 20,000-token result cap, and retries of Cloudflare 52x errors.
