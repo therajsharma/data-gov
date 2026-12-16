@@ -3,7 +3,7 @@
 Server (Cloudflare Worker) and Claude Code plugin share one version. A plugin release always follows a
 server deploy of the same version.
 
-## Unreleased
+## 3.4.0
 
 - Include known dataset guidance in metadata, even for clients without skill discovery.
 - Add citations to metadata, pages and summaries, and report coverage, exclusions and omitted groups.
