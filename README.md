@@ -2,7 +2,7 @@
 
 A Claude plugin that gives Claude read-only access to India's Open Government Data (`api.data.gov.in`), through a hosted server. Nothing runs on your computer.
 
-It adds three tools, one to describe a dataset, one to fetch its records and one to summarize them (counts, medians and other statistics by group, such as prices by state), and a skill, `indian-economic-data`, that knows the main economic datasets such as today's mandi prices, mandi price history since 2002, and CPI.
+Its five tools list verified datasets, search the catalogue, describe a dataset, fetch its records and summarize them (counts, medians and other statistics by group, such as prices by state), and a skill, `indian-economic-data`, that knows the main economic datasets such as today's mandi prices, mandi price history since 2002, and CPI.
 
 ## Before you start
 

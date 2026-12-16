@@ -1,5 +1,5 @@
 /**
- * The MCP surface: four read-only tools, a list of well-known datasets as a resource, and,
+ * The MCP surface: five read-only tools, a list of well-known datasets as a resource, and,
  * optionally, the indian-economic-data skill.
  *
  * MCP TypeScript SDK v2, spec 2026-07-28 (stateless) with the 2025-era fallback. Both serving
@@ -9,7 +9,7 @@
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import * as z from "zod";
-import { KNOWN_DATASETS, SEARCH_MAX_RESULTS } from "./catalog.js";
+import { datasetGuidance, KNOWN_DATASETS, SEARCH_MAX_RESULTS } from "./catalog.js";
 import { type CallContext, type DataGovIn, SUMMARY_MAX_ROWS } from "./datagov.js";
 import { UpstreamError } from "./upstream.js";
 import { VERSION } from "./version.js";
@@ -47,7 +47,7 @@ const filtersInput = boundedRecord(z.string().max(200), 20)
   .optional()
   .describe(
     'Exact match by field id, e.g. {"state": "Punjab"}. Matches the whole value, including letter case and any trailing space; ' +
-      "when nothing matches, the note lists stored values that share words with the one asked for.",
+      "on empty results, check suggestions and the note for possible stored spellings.",
   );
 
 const dataInput = z.object({
@@ -85,16 +85,41 @@ const summaryInput = z.object({
 
 const fieldDef = z.looseObject({ id: z.string(), name: z.string().optional(), type: z.string().optional() });
 
+const reportingPeriod = z.object({
+  start: z.string().optional(),
+  end: z.string().optional(),
+  description: z.string().optional(),
+});
+
+const suggestions = z.array(z.object({
+  field: z.string(), requested: z.string(), suggested: z.string(), reason: z.string(),
+})).optional();
+
+const guidanceSchema = z.object({
+  reporting_period: reportingPeriod,
+  notes: z.string(),
+  units: z.string().optional(),
+  coverage: z.string().optional(),
+  warnings: z.array(z.string()).optional(),
+  recommended_grouping: z.array(z.string()).optional(),
+  related_datasets: z.array(z.object({ resource_id: z.string(), purpose: z.string() })).optional(),
+});
+
 const citation = z.object({
   resource_id: z.string(),
   source_url: z.string().describe("API endpoint without credentials."),
   title: z.string().optional(),
   publisher: z.string().optional(),
+  publisher_hierarchy: z.array(z.string()).optional(),
+  resource_updated_at: z.string().optional(),
+  reporting_period: reportingPeriod.optional(),
   updated_date: z.string().optional(),
   retrieved_at: z.string(),
 });
 
 const coverage = z.object({
+  reason: z.enum(["user_limit", "server_limit", "upstream_shortfall", "output_limit"]).optional(),
+  recommended_max_rows: z.number().optional(),
   matching_records: z.number().nullable(),
   records_read: z.number().describe("Records in this page or examined for this summary."),
   complete: z.boolean().nullable().describe("All matching rows covered by this result, before exclusions. Null if total unknown."),
@@ -102,14 +127,9 @@ const coverage = z.object({
 
 const metaOutput = z.looseObject({
   citation,
-  guidance: z.object({
-    notes: z.string(),
-    units: z.string().optional(),
-    coverage: z.string().optional(),
-    warnings: z.array(z.string()).optional(),
-    recommended_grouping: z.array(z.string()).optional(),
-    related_datasets: z.array(z.object({ resource_id: z.string(), purpose: z.string() })).optional(),
-  }).optional(),
+  guidance: guidanceSchema.optional(),
+  reporting_period: reportingPeriod.optional(),
+  resource_updated_at: z.string().optional(),
   title: z.string().optional(),
   desc: z.unknown().optional(),
   org: z.unknown().optional(),
@@ -132,7 +152,8 @@ const datasetHit = z.looseObject({
   title: z.string(),
   publisher: z.string().optional(),
   sector: z.array(z.string()).optional(),
-  updated: z.string().optional().describe("When data.gov.in last changed the dataset (YYYY-MM-DD)."),
+  updated: z.string().optional().describe("Catalogue date, retained for compatibility."),
+  catalog_updated_at: z.string().optional().describe("Catalogue entry date. Use resource_meta for the resource update."),
   period: z.string().optional().describe("Period the data covers, when the publisher says."),
   api: z.boolean().describe("Whether the other tools can read it."),
   high_value: z.boolean().optional(),
@@ -154,6 +175,7 @@ const searchOutput = z.looseObject({
 });
 
 const dataOutput = z.looseObject({
+  suggestions,
   citation,
   coverage,
   title: z.unknown().optional(),
@@ -179,6 +201,13 @@ const statsOutput = z.object({
 });
 
 const summaryOutput = z.looseObject({
+  suggestions,
+  methodology: z.object({
+    quartiles: z.string(),
+    excel_equivalent: z.string(),
+    rounding_decimal_places: z.number(),
+    rounded_statistics: z.array(z.string()),
+  }),
   citation,
   coverage: coverage.extend({
     excluded_values: z.number().describe("Rows excluded from statistics due to missing, nonnumeric or out-of-range values."),
@@ -202,7 +231,7 @@ const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: t
 const instructions = (hasSkill: boolean) =>
   "Use data.gov.in for Indian government datasets. " +
   (hasSkill ? "Consult skill://indian-economic-data/SKILL.md for the workflow. " : "") +
-  "Use data-gov-in://datasets/known for verified IDs. Otherwise call search_datasets with a few words. " +
+  "Use list_known_datasets or data-gov-in://datasets/known for verified IDs. Otherwise call search_datasets with a few words. " +
   "Inspect resource_meta before querying. Apply guidance, check units and coverage dates, and match field IDs and values exactly. " +
   "Use resource_summary for statistics and resource_data for records. Convert numeric strings before arithmetic. " +
   "Disclose incomplete coverage, omitted groups and exclusions. Cite title, publisher, source URL and updated_date when available. " +
@@ -339,6 +368,29 @@ export function buildServer(data: DataGovIn, opts: { skills?: SkillCatalog; cont
         return failure(e);
       }
     },
+  );
+
+  server.registerTool(
+    "list_known_datasets",
+    {
+      title: "List verified data.gov.in datasets",
+      description: "List the local registry of verified resource IDs, reporting periods, usage notes and known limitations. " +
+        "No upstream request. Use search_datasets for other topics and resource_meta for live fields and freshness.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({
+        count: z.number(),
+        datasets: z.array(z.object({
+          resource_id: z.string(), title: z.string(), description: z.string(), guidance: guidanceSchema,
+        })),
+      }),
+      annotations: { ...readOnly, openWorldHint: false },
+    },
+    async () => result({
+      count: KNOWN_DATASETS.length,
+      datasets: KNOWN_DATASETS.map(({ resource_id, title, note }) => ({
+        resource_id, title, description: note, guidance: datasetGuidance(resource_id),
+      })),
+    }),
   );
 
   server.registerResource(

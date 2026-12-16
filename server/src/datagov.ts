@@ -4,7 +4,7 @@
  * stdio and Worker entries.
  */
 import { type CacheStatus, type CacheStore, MemoryCache, TieredCache, sha256Hex } from "./cache.js";
-import { type CatalogFetch, type SearchQuery, createCatalogFetch, datasetGuidance, knownFor, searchDatasets } from "./catalog.js";
+import { type CatalogFetch, type DatasetHit, type SearchQuery, createCatalogFetch, datasetGuidance, filterSuggestions, knownFor, searchDatasets } from "./catalog.js";
 import { type ApiResponse, type Upstream, UpstreamError } from "./upstream.js";
 
 export interface CacheTtl {
@@ -134,13 +134,19 @@ const CACHE_SCHEMA = "v5";
 // Reuse the response already fetched. Never include request parameters (the API key is one).
 function citation(resourceId: string, d: Record<string, unknown>, fetchedAt: number) {
   const orgs = Array.isArray(d.org) ? d.org : [d.org];
-  const publisher = orgs.filter((v): v is string => typeof v === "string" && !!v.trim()).join(", ");
+  const hierarchy = [...new Set(orgs.filter((v): v is string => typeof v === "string" && !!v.trim()).map(v => v.trim()))];
+  // Preserve the full hierarchy while avoiding "IMD, IMD, Pune" in the display citation.
+  const publisher = hierarchy.filter(org => !hierarchy.some(other => other.startsWith(org + ", "))).join(", ");
+  const updated = typeof d.updated_date === "string" ? d.updated_date : undefined;
   return {
     resource_id: resourceId,
     source_url: `https://api.data.gov.in/resource/${resourceId}`,
     title: typeof d.title === "string" ? d.title : undefined,
     publisher: publisher || undefined,
-    updated_date: typeof d.updated_date === "string" ? d.updated_date : undefined,
+    publisher_hierarchy: hierarchy.length ? hierarchy : undefined,
+    updated_date: updated,
+    resource_updated_at: updated,
+    reporting_period: datasetGuidance(resourceId)?.reporting_period,
     retrieved_at: new Date(fetchedAt).toISOString(),
   };
 }
@@ -209,7 +215,7 @@ export class DataGovIn {
         },
         ctx,
       );
-      const d = got.value.data as { total: number; hits: unknown[]; next_offset?: number; note?: string };
+      const d = got.value.data as { total: number; hits: DatasetHit[]; next_offset?: number; note?: string };
       const offset = norm.offset ?? 0;
       const notes: string[] = d.note ? [d.note] : [];
       if (d.hits.length === 0) {
@@ -228,7 +234,7 @@ export class DataGovIn {
         ...(d.next_offset !== undefined ? { next_offset: d.next_offset } : {}),
         ...(notes.length ? { note: notes.join(" ") } : {}),
         retrieved_at: new Date(got.value.fetchedAt).toISOString(),
-        datasets: d.hits,
+        datasets: d.hits.map((hit) => ({ ...hit, catalog_updated_at: hit.updated })),
       };
     } catch (e) {
       this.log?.({ tool: "search_datasets", cache: "miss", ms: Date.now() - started, upstreamCalls, ok: false, ...failureOf(e) });
@@ -267,7 +273,14 @@ export class DataGovIn {
       );
       this.log?.({ tool: "resource_meta", cache: status, ms: Date.now() - started, upstreamCalls, ok: true });
       const source = citation(resourceId, value.data, value.fetchedAt);
-      return { ...value.data, guidance: datasetGuidance(resourceId), citation: source, retrieved_at: source.retrieved_at };
+      return {
+        ...value.data,
+        resource_updated_at: source.resource_updated_at,
+        reporting_period: source.reporting_period,
+        guidance: datasetGuidance(resourceId),
+        citation: source,
+        retrieved_at: source.retrieved_at,
+      };
     } catch (e) {
       this.log?.({ tool: "resource_meta", cache: "miss", ms: Date.now() - started, upstreamCalls, ok: false, ...failureOf(e) });
       throw e;
@@ -324,7 +337,7 @@ export class DataGovIn {
 
         const d = got.value.data;
         const total = d.total as number | undefined;
-        if (total === 0 && q.filters && Object.keys(q.filters).length) notes.push(noMatchNote(q.filters, d.close as string | undefined));
+        const suggestions = emptyResultHints(q, total, d.close as string | undefined, notes);
         const records = ((d.records as Record<string, unknown>[] | undefined) ?? []);
         const asRows = (q.format ?? "rows") === "rows";
         const columns = asRows ? columnsOf(records, q.fields) : [];
@@ -344,7 +357,11 @@ export class DataGovIn {
           title: d.title,
           total,
           citation: citation(q.resource_id, d, got.value.fetchedAt),
-          coverage: coverage(total, kept, offset),
+          ...suggestions,
+          coverage: {
+            ...coverage(total, kept, offset),
+            ...(kept < items.length ? { reason: "output_limit" } : {}),
+          },
           count: kept,
           offset,
           ...(typeof total === "number" && nextOffset < total ? { next_offset: nextOffset } : {}),
@@ -426,13 +443,8 @@ export class DataGovIn {
       const d = got.value.data as ReturnType<typeof aggregate> & { org: unknown; updated_date: unknown; title: unknown; total: unknown; close?: string };
       const notes: string[] = [];
       const total = d.total as number | undefined;
-      if (total === 0 && q.filters && Object.keys(q.filters).length) notes.push(noMatchNote(q.filters, d.close));
-      if (typeof total === "number" && d.rows_read < total) {
-        notes.push(
-          `These figures cover ${d.rows_read} of the ${total} matching records (this tool reads at most ${maxRows}). ` +
-            "Narrow the filters, for example to one date, to cover all of them.",
-        );
-      }
+      const suggestions = emptyResultHints(q, total, d.close, notes);
+      const partial = summaryLimit(total, d.rows_read, maxRows, notes);
       if (d.not_a_number) notes.push(`${d.not_a_number} records had no number in "${q.value_field}" and were left out.`);
       if (d.out_of_range) notes.push(`${d.out_of_range} values outside the min_value/max_value range were left out.`);
       if (groupBy.length && d.values_used === 0 && d.rows_read > 0) {
@@ -464,8 +476,16 @@ export class DataGovIn {
         citation: citation(q.resource_id, d, got.value.fetchedAt),
         coverage: {
           ...coverage(total, d.rows_read),
+          ...partial,
           excluded_values: d.rows_read - d.values_used,
           groups_omitted: dropped,
+        },
+        ...suggestions,
+        methodology: {
+          quartiles: "linear_interpolation_type_7",
+          excel_equivalent: "QUARTILE.INC",
+          rounding_decimal_places: 2,
+          rounded_statistics: ["mean", "p25", "median", "p75"],
         },
         rows_read: d.rows_read,
         values_used: d.values_used,
@@ -635,6 +655,35 @@ function failureOf(e: unknown): { error: string; status?: number; attempts?: num
     ...(e.opts.status !== undefined ? { status: e.opts.status } : {}),
     ...(e.opts.attempts !== undefined ? { attempts: e.opts.attempts } : {}),
   };
+}
+
+function emptyResultHints(q: RecordsQuery | SummaryQuery, total: number | undefined, close: string | undefined, notes: string[]) {
+  if (total !== 0 || !q.filters || !Object.keys(q.filters).length) return {};
+  const suggestions = filterSuggestions(q.resource_id, q.filters);
+  notes.push(noMatchNote(q.filters, close));
+  for (const s of suggestions) notes.push(`Try "${s.suggested}" for ${s.field}. No substitution was made.`);
+  return suggestions.length ? { suggestions } : {};
+}
+
+function summaryLimit(total: number | undefined, read: number, limit: number, notes: string[]) {
+  if (typeof total !== "number") {
+    notes.push("The upstream response omitted the total. Coverage is unknown.");
+    return {};
+  }
+  if (read >= total) return {};
+  const prefix = `These figures cover ${read} of the ${total} matching records. `;
+  if (read < limit) {
+    notes.push(prefix + "The upstream pages returned fewer rows than requested. Retry or query smaller partitions.");
+    return { reason: "upstream_shortfall" };
+  }
+  if (limit < SUMMARY_MAX_ROWS) {
+    const recommended = Math.min(total, SUMMARY_MAX_ROWS);
+    notes.push(prefix + `Raise max_rows to ${recommended} or omit it.` +
+      (total > SUMMARY_MAX_ROWS ? " For full coverage, partition the query as well." : ""));
+    return { reason: "user_limit", recommended_max_rows: recommended };
+  }
+  notes.push(prefix + `The server limit is ${SUMMARY_MAX_ROWS} rows. Narrow the filters or partition the query.`);
+  return { reason: "server_limit" };
 }
 
 function noMatchNote(filters: Record<string, string>, close?: string): string {

@@ -3,6 +3,13 @@
 Server (Cloudflare Worker) and Claude Code plugin share one version. A plugin release always follows a
 server deploy of the same version.
 
+## 3.5.0
+
+- List all verified IDs and dataset guidance with `list_known_datasets`, including on clients without MCP resources.
+- Suggest the stored mandi spelling Keralam on empty Kerala queries. Keep exact matching and dataset-specific field names.
+- Separate catalogue and resource dates, reporting periods and publisher hierarchy in citations and discovery results.
+- Explain partial coverage and how to request more records. Document inclusive quartiles and rounding in summaries.
+
 ## 3.4.0
 
 - Include known dataset guidance in metadata, even for clients without skill discovery.

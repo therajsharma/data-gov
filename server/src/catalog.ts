@@ -51,6 +51,10 @@ export interface DatasetHit {
   known?: string;
 }
 
+const CURRENT_MANDI = "9ef84268-d588-465a-a308-a864a43d0070";
+
+const MANDI_HISTORY = "35985678-0d79-46b4-9ed6-6f13308a1d24";
+
 export interface KnownDataset {
   resource_id: string;
   title: string;
@@ -65,13 +69,13 @@ export interface KnownDataset {
  */
 export const KNOWN_DATASETS: KnownDataset[] = [
   {
-    resource_id: "9ef84268-d588-465a-a308-a864a43d0070",
+    resource_id: CURRENT_MANDI,
     title: "Current Daily Price of Various Commodities from Various Markets (Mandi)",
     match: [["mandi"], ["market", "price"], ["commodity", "price"], ["onion"], ["tomato"], ["potato"], ["wholesale", "price"]],
     note: "Today's mandi reports only (about 16,000 rows), lower-case field ids, prices in rupees per quintal. For earlier dates use 35985678-0d79-46b4-9ed6-6f13308a1d24.",
   },
   {
-    resource_id: "35985678-0d79-46b4-9ed6-6f13308a1d24",
+    resource_id: MANDI_HISTORY,
     title: "Variety-wise Daily Market Prices Data of Commodity",
     match: [["mandi"], ["market", "price"], ["commodity", "price"], ["price", "history"], ["onion"], ["tomato"], ["potato"]],
     note: "Mandi price history from 2002 to yesterday (about 84 million rows). Title-case field ids (State, Commodity, Arrival_Date, Modal_Price). Summarize one date at a time.",
@@ -114,23 +118,35 @@ export const KNOWN_DATASETS: KnownDataset[] = [
   },
 ];
 
+// Suggest a known spelling only on empty results. Never change the user's filters.
+export function filterSuggestions(resourceId: string, filters?: Record<string, string>) {
+  const field = resourceId === CURRENT_MANDI ? "state" : resourceId === MANDI_HISTORY ? "State" : undefined;
+  if (!field || filters?.[field]?.trim().toLowerCase() !== "kerala") return [];
+  return [{ field, requested: filters[field], suggested: "Keralam", reason: "Known mandi dataset spelling" }];
+}
+
 /** Shared with the skill table. Unknown datasets get no guessed advice. */
 export function datasetGuidance(resourceId: string) {
-  const datasets: Record<string, { notes: string }> = guidance.datasets;
+  const datasets: Record<string, {
+    notes: string;
+    reporting_period: { start?: string; end?: string; description?: string };
+    units?: string;
+  }> = guidance.datasets;
   if (!Object.hasOwn(datasets, resourceId)) return undefined;
-  const notes = datasets[resourceId].notes;
-  const current = "9ef84268-d588-465a-a308-a864a43d0070";
-  const history = "35985678-0d79-46b4-9ed6-6f13308a1d24";
-  if (resourceId !== current && resourceId !== history) return { notes };
-  const today = resourceId === current;
+  const { notes, reporting_period, units } = datasets[resourceId];
+  const base = { notes, reporting_period, units };
+  if (resourceId !== CURRENT_MANDI && resourceId !== MANDI_HISTORY) return base;
+  const today = resourceId === CURRENT_MANDI;
   return {
-    notes,
-    units: "INR per quintal",
+    ...base,
     coverage: today ? "Current reporting day only" : "2002 to yesterday",
-    warnings: guidance.mandi,
+    warnings: today ? guidance.mandi : [
+      ...guidance.mandi.map((s) => s.replace("`variety`", "`Variety`")),
+      ...guidance.historyWarnings,
+    ],
     recommended_grouping: today ? ["state", "variety"] : ["State", "Variety"],
     related_datasets: [{
-      resource_id: today ? history : current,
+      resource_id: today ? MANDI_HISTORY : CURRENT_MANDI,
       purpose: today ? "Historical mandi prices" : "Current mandi prices",
     }],
   };
