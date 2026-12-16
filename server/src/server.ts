@@ -55,6 +55,7 @@ const dataInput = z.object({
   limit: z.number().int().min(1).max(MAX_LIMIT).default(100),
   offset: z.number().int().min(0).max(10_000_000).default(0),
   filters: filtersInput,
+  resolve_aliases: z.boolean().optional().describe("Default false. For historical mandi State Kerala or Keralam, combine both overlapping spellings. Omit sort. State grouping uses Kerala."),
   fields: z
     .array(fieldId)
     .max(100)
@@ -72,6 +73,7 @@ const summaryInput = z.object({
   value_field: fieldId.describe('The number field to summarize, e.g. "modal_price".'),
   group_by: z.array(fieldId).max(3).optional().describe('Up to 3 fields to group by, e.g. ["state"]. Leave out for one overall summary.'),
   filters: filtersInput,
+  resolve_aliases: z.boolean().optional().describe("Default false. For historical mandi State Kerala or Keralam, combine both overlapping spellings. Omit sort. State grouping uses Kerala."),
   min_value: z.number().optional().describe("Leave out values below this, e.g. prices typed per kg instead of per quintal."),
   max_value: z.number().optional().describe("Leave out values above this."),
   max_rows: z
@@ -95,10 +97,18 @@ const suggestions = z.array(z.object({
   field: z.string(), requested: z.string(), suggested: z.string(), reason: z.string(),
 })).optional();
 
+const resolution = z.object({
+  field: z.string(), requested: z.string(), resolution: z.literal("dataset_alias"),
+  queried_values: z.array(z.string()), matched_values: z.array(z.string()),
+  matching_records_by_value: z.record(z.string(), z.number()), canonical_value: z.string(),
+}).optional();
+
 const guidanceSchema = z.object({
   reporting_period: reportingPeriod,
   notes: z.string(),
   units: z.string().optional(),
+  field_units: z.record(z.string(), z.string()).optional(),
+  unit_source: z.string().optional(),
   coverage: z.string().optional(),
   warnings: z.array(z.string()).optional(),
   recommended_grouping: z.array(z.string()).optional(),
@@ -110,6 +120,8 @@ const citation = z.object({
   source_url: z.string().describe("API endpoint without credentials."),
   title: z.string().optional(),
   publisher: z.string().optional(),
+  publisher_source: z.string().optional(),
+  registry_agency: z.string().optional(),
   publisher_hierarchy: z.array(z.string()).optional(),
   resource_updated_at: z.string().optional(),
   reporting_period: reportingPeriod.optional(),
@@ -154,7 +166,11 @@ const datasetHit = z.looseObject({
   sector: z.array(z.string()).optional(),
   updated: z.string().optional().describe("Catalogue date, retained for compatibility."),
   catalog_updated_at: z.string().optional().describe("Catalogue entry date. Use resource_meta for the resource update."),
-  period: z.string().optional().describe("Period the data covers, when the publisher says."),
+  period: z.string().optional().describe("Legacy catalogue period. May be a single publication date."),
+  catalog_period: z.string().optional(),
+  reporting_period: reportingPeriod.optional().describe("Prefer this verified coverage over the catalogue period."),
+  reporting_period_source: z.string().optional(),
+  registry_fields: z.array(z.string()).optional().describe("Fields filled from the curated registry snapshot."),
   api: z.boolean().describe("Whether the other tools can read it."),
   high_value: z.boolean().optional(),
   page: z.string().optional().describe("The dataset's page on data.gov.in."),
@@ -176,6 +192,7 @@ const searchOutput = z.looseObject({
 
 const dataOutput = z.looseObject({
   suggestions,
+  filter_resolution: resolution,
   citation,
   coverage,
   title: z.unknown().optional(),
@@ -202,10 +219,12 @@ const statsOutput = z.object({
 
 const summaryOutput = z.looseObject({
   suggestions,
+  filter_resolution: resolution,
   methodology: z.object({
     quartiles: z.string(),
     excel_equivalent: z.string(),
     rounding_decimal_places: z.number(),
+    rounding: z.string(),
     rounded_statistics: z.array(z.string()),
   }),
   citation,
@@ -234,6 +253,7 @@ const instructions = (hasSkill: boolean) =>
   "Use list_known_datasets or data-gov-in://datasets/known for verified IDs. Otherwise call search_datasets with a few words. " +
   "Inspect resource_meta before querying. Apply guidance, check units and coverage dates, and match field IDs and values exactly. " +
   "Use resource_summary for statistics and resource_data for records. Convert numeric strings before arithmetic. " +
+  "For historical Kerala mandi totals, set resolve_aliases=true with State Kerala to include both spellings. " +
   "Disclose incomplete coverage, omitted groups and exclusions. Cite title, publisher, source URL and updated_date when available. " +
   "The retrieval date is not the reporting period. Pass notices to the user once.";
 
@@ -282,7 +302,7 @@ export function buildServer(data: DataGovIn, opts: { skills?: SkillCatalog; cont
       title: "Find data.gov.in datasets",
       description:
         "Search data.gov.in's catalogue of datasets by words and get their resource IDs, titles, publishers, coverage period " +
-        "and last update. Choose by reporting period, especially current versus historical prices. Start here when you don't already know a dataset's resource ID. By default only datasets with an API are " +
+        "and last update. Prefer reporting_period to the raw period. Choose by reporting period, especially current versus historical prices. Start here when you don't already know a dataset's resource ID. By default only datasets with an API are " +
         "listed, since only those can be read with resource_meta, resource_data and resource_summary. Results with every word come " +
         "first, and datasets this server knows well come first with a note on their quirks. Each call reads 30 of data.gov.in's " +
         "results and returns the best of them; next_offset continues after those. Needs no API key and costs no quota.",

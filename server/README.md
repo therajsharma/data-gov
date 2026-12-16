@@ -28,6 +28,23 @@ For summaries, `coverage.reason` distinguishes `user_limit` (raise or omit `max_
 
 Edit dataset guidance in `src/guidance.json`, then run `node scripts/skill-guidance.mjs` from the server directory. This updates the dataset table and mandi advice in the shared skill. The release check detects drift. Keep search labels and matching rules in `src/catalog.ts`.
 
+## Historical Kerala mandi queries
+
+Both spellings can occur on the same day. An exact filter can be complete for its spelling and still miss markets. For combined observations, pass this to `resource_summary`:
+
+```json
+{
+  "resource_id": "35985678-0d79-46b4-9ed6-6f13308a1d24",
+  "filters": {"State": "Kerala", "Commodity": "Onion", "Arrival_Date": "01/04/2026"},
+  "resolve_aliases": true,
+  "value_field": "Modal_Price"
+}
+```
+
+Either spelling works. Only this dataset and field currently have a verified alias set. The option defaults to false. Combined `resource_data` pages use one offset across Kerala then Keralam. Omit `sort` and include State in the requested fields to see the original spelling. State groups use Kerala. Every row is retained, including equal values. Check `filter_resolution.matching_records_by_value` and `coverage` before interpreting a result. The summary uses at most 10 data requests and 10,000 observations across both partitions. A partial summary reflects the first retrieved rows and may disproportionately represent one spelling. Never average subgroup medians.
+
+Prefer verified `reporting_period` to raw `catalog_period` (legacy `period`). Search `registry_fields` identifies fallback metadata, including snapshot dates for historical series. Citations mark registry additions with `publisher_source`. Check `guidance.field_units` before calculations. Pollutant readings lack a confirmed scale. Do not infer a common unit from the dataset title.
+
 ## Speed and caching
 
 | Tier | Where | Default lifetime |
@@ -36,7 +53,7 @@ Edit dataset guidance in `src/guidance.json`, then run `node scripts/skill-guida
 | Cache API | each Cloudflare data center (Worker only) | same |
 | data.gov.in | India | n/a |
 
-Identical calls in flight share one upstream request. Cache keys and values never contain an API key. The cache is shared between users, since data.gov.in data is public and the same for every key; a miss is fetched with the calling user's own key. TTLs are set with `CACHE_TTL_META_S` and `CACHE_TTL_DATA_S`. The tool list carries a one-hour public cache hint (2026-07-28 `ttlMs`/`cacheScope`).
+Current mandi and live air quality use at most 900 seconds for metadata, records and summaries. Shorter configured lifetimes still apply. Identical calls in flight share one upstream request. Cache keys and values never contain an API key. The cache is shared between users, since data.gov.in data is public and the same for every key; a miss is fetched with the calling user's own key. TTLs are set with `CACHE_TTL_META_S` and `CACHE_TTL_DATA_S`. The tool list carries a one-hour public cache hint (2026-07-28 `ttlMs`/`cacheScope`).
 
 ## Security
 

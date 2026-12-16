@@ -129,6 +129,25 @@ test("direct clients without skills and Claude plugins receive the same guidance
   assert.match(bundled.notice, /claude plugin update/);
 });
 
+test("workerd: prior Claude headers support both exact and combined queries, including cached pages", async (t) => {
+  const client = await connect(false, { "X-Test-User": "alias-test", "X-Data-Gov-In-Skills": "off", "X-Data-Gov-In-Plugin": "3.5.0" });
+  t.after(() => client.close());
+  const args = {
+    resource_id: "35985678-0d79-46b4-9ed6-6f13308a1d24",
+    filters: { State: "Kerala", Commodity: "Onion" },
+    value_field: "Modal_Price",
+  };
+  const exact = await client.callTool({ name: "resource_summary", arguments: args });
+  assert.equal(exact.structuredContent.total, 3);
+  const both = { name: "resource_summary", arguments: { ...args, resolve_aliases: true } };
+  const combined = await client.callTool(both);
+  assert.equal(combined.structuredContent.overall.median, 150);
+  assert.deepEqual(combined.structuredContent, (await client.callTool(both)).structuredContent);
+  const meta = await client.callTool({ name: "resource_meta", arguments: { resource_id: args.resource_id } });
+  assert.match(meta.structuredContent.notice, /claude plugin update/);
+  assert.match(meta.structuredContent.guidance.warnings.join(" "), /resolve_aliases/);
+});
+
 test("workerd: the rate limit answers 429 once exceeded", async () => {
   // Exercise the test binding with an independent per-user counter.
   const client = await connect(false, { "X-Test-User": "limit-check" });

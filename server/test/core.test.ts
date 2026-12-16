@@ -15,7 +15,7 @@ import { buildServer } from "../src/server.js";
 import { loadSkills } from "../src/skills.js";
 import { pluginNotice } from "../src/plugin-notice.js";
 import { createUpstream } from "../src/upstream.js";
-import { AQI, RAINFALL, BIG, CPI, EDGE_DOWN, EDGE_FLAKY, FLAKY, HTML, MANDI, MANY, MANY_ROWS, SLOW, WORDY, createFakeUpstream } from "./fake-upstream.js";
+import { HISTORY as HISTORY_ID, AQI, RAINFALL, BIG, CPI, EDGE_DOWN, EDGE_FLAKY, FLAKY, HTML, MANDI, MANY, MANY_ROWS, SLOW, WORDY, createFakeUpstream } from "./fake-upstream.js";
 
 const KEY = "secret-key-abcdef0123456789";
 
@@ -567,8 +567,9 @@ test("citations use the original response and never include a key or query", asy
     const result = await call(name, { resource_id: MANDI, ...(name === "resource_summary" ? { value_field: "modal_price" } : {}) });
     const s = result.structuredContent!;
     assert.deepEqual(s.citation, {
-      resource_id: MANDI, title: s.title, publisher: "Ministry of Agriculture",
-      publisher_hierarchy: ["Ministry of Agriculture"],
+      resource_id: MANDI, title: s.title, publisher: "Ministry of Agriculture, Directorate of Marketing and Inspection (DMI)",
+      publisher_hierarchy: ["Ministry of Agriculture", "Directorate of Marketing and Inspection (DMI)"],
+      publisher_source: "resource_and_registry", registry_agency: "Directorate of Marketing and Inspection (DMI)",
       reporting_period: { description: "Current reporting day only" },
       resource_updated_at: "2026-12-07T05:00:00Z",
       updated_date: "2026-12-07T05:00:00Z", retrieved_at: s.retrieved_at,
@@ -612,12 +613,12 @@ test("zero matches suggest known aliases without rewriting the query or affectin
     assert.deepEqual(out.suggestions, [{ field: "state", requested: "Kerala", suggested: "Keralam", reason: "Known mandi dataset spelling" }]);
     assert.match(String(out.note), /Keralam/);
   }
-  assert.equal((await data.records({ ...q, resource_id: CPI })).suggestions, undefined);
+  assert.deepEqual((await data.records({ ...q, resource_id: CPI })).suggestions, []);
   assert.equal(q.filters.state, "Kerala");
   const { call } = await setup();
   const hit = await call("resource_data", q);
   assert.ok(hit.structuredContent!.total > 0, "the fixture really stores Kerala");
-  assert.equal(hit.structuredContent!.suggestions, undefined);
+  assert.deepEqual(hit.structuredContent!.suggestions, []);
 });
 
 test("partial summaries distinguish user, server and upstream limits", async () => {
@@ -647,4 +648,103 @@ test("resource dates, reporting periods and full publisher hierarchy stay distin
   assert.equal(meta.resource_updated_at, "2019-05-09");
   assert.deepEqual((meta.citation as any).publisher_hierarchy, org);
   assert.equal((meta.citation as any).publisher, "Ministry, IMD, Pune");
+});
+
+
+test("historical exact filters warn on hits and suggest either spelling on misses", async () => {
+  for (const State of ["Kerala", "Keralam"]) {
+    const q = { resource_id: HISTORY_ID, filters: { State }, offset: 0, limit: 1 };
+    const hit = new DataGovIn(async () => ({ total: 1, records: [{ State }] }));
+    assert.match(String((await hit.records(q)).note), /overlap/);
+    const none = new DataGovIn(async () => ({ total: 0, records: [] }));
+    const out = await none.summary({ ...q, value_field: "Modal_Price" });
+    assert.equal((out.suggestions as any[])[0].suggested, State === "Kerala" ? "Keralam" : "Kerala");
+  }
+  assert.doesNotMatch(datasetGuidance(HISTORY_ID)!.warnings!.join(" "), /finds nothing/);
+});
+
+test("pinned CPI fallback provides provenance and distinguishes catalogue from fiscal years", async () => {
+  const { call } = await setup();
+  const hit = (await call("search_datasets", { query: "consumer price index" })).structuredContent!.datasets[0];
+  assert.equal(hit.publisher, "Rajya Sabha");
+  assert.ok(hit.registry_fields.includes("publisher"));
+  assert.match(hit.page, /retail-inflation/);
+  assert.equal(hit.catalog_updated_at, "2023-05-30");
+  assert.equal(hit.reporting_period.end, "2022-23");
+});
+
+test("alias windows cross a spelling boundary with exact pagination and isolated cache entries", async () => {
+  const { call } = await setup();
+  const args = { resource_id: HISTORY_ID, filters: { State: "Kerala", Commodity: "Onion" }, limit: 2, offset: 2, format: "records" };
+  const exact = (await call("resource_data", args)).structuredContent!;
+  assert.equal(exact.total, 3);
+  assert.match(exact.note, /overlap/);
+  const joint = { ...args, resolve_aliases: true };
+  const both = (await call("resource_data", joint)).structuredContent!;
+  assert.deepEqual(both.records.map((r: any) => r.State), ["Kerala", "Keralam"]);
+  assert.deepEqual(both.filter_resolution.matching_records_by_value, { Kerala: 3, Keralam: 1 });
+  assert.equal(both.total, 4);
+  assert.equal(both.next_offset, undefined);
+  const last = (await call("resource_data", { ...joint, offset: 3 })).structuredContent!;
+  assert.deepEqual(last.records, both.records.slice(1));
+  assert.ok((await call("resource_data", { ...joint, sort: { Modal_Price: "desc" } })).isError);
+  assert.ok((await call("resource_data", { ...joint, resource_id: MANDI })).isError);
+  assert.equal((await call("resource_data", args)).structuredContent!.total, 3);
+});
+
+test("alias summaries pool raw observations, retain duplicates, preserve other filters and cap the combined result", async () => {
+  const { call } = await setup();
+  for (const State of ["Kerala", "Keralam"]) {
+    const args = { resource_id: HISTORY_ID, filters: { State, Commodity: "Onion" }, value_field: "Modal_Price", group_by: ["State"] };
+    const joint = { ...args, resolve_aliases: true };
+    const s = (await call("resource_summary", joint)).structuredContent!;
+    assert.equal(s.filter_resolution.requested, State);
+    assert.equal(s.overall.median, 150);
+    assert.equal(s.overall.mean, 325);
+    assert.equal(s.coverage.complete, true);
+    assert.equal(s.rows.length, 1);
+    assert.deepEqual(s.rows[0].slice(0, 2), ["Kerala", 4]);
+    const small = (await call("resource_summary", { ...joint, max_rows: 2 })).structuredContent!;
+    assert.equal(small.coverage.reason, "user_limit");
+    assert.equal(small.coverage.recommended_max_rows, 4);
+    assert.equal(small.overall.median, 100);
+    const exact = (await call("resource_summary", args)).structuredContent!;
+    assert.equal(exact.total, State === "Kerala" ? 3 : 1);
+  }
+});
+
+test("alias partition failures never become complete results, and requests share the ten-page ceiling", async () => {
+  const q = { resource_id: HISTORY_ID, filters: { State: "Kerala" }, value_field: "price", resolve_aliases: true };
+  let calls = 0;
+  const data = new DataGovIn(async (_, p) => {
+    if (p.limit === "1" && p.fields === "State") return {};
+    calls++;
+    return { total: 15000, records: Array(Number(p.limit)).fill({ price: 100 }) };
+  });
+  const s = await data.summary(q);
+  assert.equal(calls, 10);
+  assert.equal(s.total, 30000);
+  assert.equal((s.coverage as any).reason, "server_limit");
+  assert.match(String(s.note), /10-page/);
+  assert.ok((s.rows_read as number) <= 10000);
+  assert.equal((s.coverage as any).complete, false);
+  const broken = new DataGovIn(async (_, p) => {
+    if (Object.values(p).includes("Keralam")) throw new Error("missing partition");
+    return { total: 1, records: [{ price: 1 }] };
+  });
+  await assert.rejects(broken.summary(q), /missing partition/);
+});
+
+test("field units and intraday TTL caps apply only to the relevant datasets", async () => {
+  assert.equal(datasetGuidance(CPI)!.field_units.cpi_c_inflation_, "percent");
+  assert.equal(datasetGuidance(HISTORY_ID)!.field_units.Modal_Price, "INR per quintal");
+  const ttls: number[] = [];
+  const ctx = { edge: { get: async () => undefined, put: async (_: string, __: CachedValue, ttl: number) => { ttls.push(ttl); } } };
+  const data = new DataGovIn(async () => ({ total: 0, records: [] }));
+  for (const resource_id of [MANDI, AQI, HISTORY_ID]) {
+    await data.meta(resource_id, ctx);
+    await data.records({ resource_id, offset: 0, limit: 1 }, ctx);
+    await data.summary({ resource_id, value_field: "price" }, ctx);
+  }
+  assert.deepEqual(ttls, [900,900,900,900,900,900,3600,1800,1800]);
 });
