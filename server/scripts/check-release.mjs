@@ -8,10 +8,12 @@
 // --notes-out, so the workflow doesn't parse Markdown itself.
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { guidanceInSync } from "./skill-guidance.mjs";
 
 const { values: o } = parseArgs({ options: { tag: { type: "string" }, "notes-out": { type: "string" } } });
 const json = (p) => JSON.parse(readFileSync(new URL(`../${p}`, import.meta.url), "utf8"));
 const problems = [];
+if (!guidanceInSync) problems.push("Skill guidance is stale. Run node scripts/skill-guidance.mjs");
 
 const { version } = json("package.json");
 const lock = json("package-lock.json");

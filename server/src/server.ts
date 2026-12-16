@@ -85,7 +85,31 @@ const summaryInput = z.object({
 
 const fieldDef = z.looseObject({ id: z.string(), name: z.string().optional(), type: z.string().optional() });
 
+const citation = z.object({
+  resource_id: z.string(),
+  source_url: z.string().describe("API endpoint without credentials."),
+  title: z.string().optional(),
+  publisher: z.string().optional(),
+  updated_date: z.string().optional(),
+  retrieved_at: z.string(),
+});
+
+const coverage = z.object({
+  matching_records: z.number().nullable(),
+  records_read: z.number().describe("Records in this page or examined for this summary."),
+  complete: z.boolean().nullable().describe("All matching rows covered by this result, before exclusions. Null if total unknown."),
+});
+
 const metaOutput = z.looseObject({
+  citation,
+  guidance: z.object({
+    notes: z.string(),
+    units: z.string().optional(),
+    coverage: z.string().optional(),
+    warnings: z.array(z.string()).optional(),
+    recommended_grouping: z.array(z.string()).optional(),
+    related_datasets: z.array(z.object({ resource_id: z.string(), purpose: z.string() })).optional(),
+  }).optional(),
   title: z.string().optional(),
   desc: z.unknown().optional(),
   org: z.unknown().optional(),
@@ -130,6 +154,8 @@ const searchOutput = z.looseObject({
 });
 
 const dataOutput = z.looseObject({
+  citation,
+  coverage,
   title: z.unknown().optional(),
   total: z.unknown().optional().describe("Records matching the filters, across all pages."),
   count: z.number().describe("Records in this result."),
@@ -153,6 +179,11 @@ const statsOutput = z.object({
 });
 
 const summaryOutput = z.looseObject({
+  citation,
+  coverage: coverage.extend({
+    excluded_values: z.number().describe("Rows excluded from statistics due to missing, nonnumeric or out-of-range values."),
+    groups_omitted: z.number().describe("Groups omitted from the table but retained in overall statistics."),
+  }),
   title: z.unknown().optional(),
   total: z.unknown().optional().describe("Records matching the filters."),
   rows_read: z.number().describe("Records read to compute the figures."),
@@ -168,12 +199,14 @@ const summaryOutput = z.looseObject({
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 
-const INSTRUCTIONS =
-  "India's Open Government Data (data.gov.in). To find a dataset, call search_datasets with a few words; it returns resource IDs. " +
-  "Then call resource_meta to learn the dataset's field ids and see a sample record. " +
-  "Use resource_summary for statistics such as median prices by state, and resource_data for the records themselves. " +
-  "If a result has a notice, pass it on to the user once. " +
-  "The indian-economic-data skill, where available, has the workflow and each known dataset's quirks.";
+const instructions = (hasSkill: boolean) =>
+  "Use data.gov.in for Indian government datasets. " +
+  (hasSkill ? "Consult skill://indian-economic-data/SKILL.md for the workflow. " : "") +
+  "Use data-gov-in://datasets/known for verified IDs. Otherwise call search_datasets with a few words. " +
+  "Inspect resource_meta before querying. Apply guidance, check units and coverage dates, and match field IDs and values exactly. " +
+  "Use resource_summary for statistics and resource_data for records. Convert numeric strings before arithmetic. " +
+  "Disclose incomplete coverage, omitted groups and exclusions. Cite title, publisher, source URL and updated_date when available. " +
+  "The retrieval date is not the reporting period. Pass notices to the user once.";
 
 const KNOWN_URI = "data-gov-in://datasets/known";
 
@@ -210,7 +243,7 @@ export function buildServer(data: DataGovIn, opts: { skills?: SkillCatalog; cont
   const ctx = opts.context ?? {};
   const server = new McpServer(
     { name: "data-gov-in", version: VERSION },
-    { capabilities: { tools: {}, resources: {} }, instructions: INSTRUCTIONS, cacheHints: CACHE_HINTS },
+    { capabilities: { tools: {}, resources: {} }, instructions: instructions(!!opts.skills), cacheHints: CACHE_HINTS },
   );
   const withNotice = (out: Record<string, unknown>) => (ctx.notice ? { ...out, notice: ctx.notice } : out);
 
@@ -220,7 +253,7 @@ export function buildServer(data: DataGovIn, opts: { skills?: SkillCatalog; cont
       title: "Find data.gov.in datasets",
       description:
         "Search data.gov.in's catalogue of datasets by words and get their resource IDs, titles, publishers, coverage period " +
-        "and last update. Start here when you don't already know a dataset's resource ID. By default only datasets with an API are " +
+        "and last update. Choose by reporting period, especially current versus historical prices. Start here when you don't already know a dataset's resource ID. By default only datasets with an API are " +
         "listed, since only those can be read with resource_meta, resource_data and resource_summary. Results with every word come " +
         "first, and datasets this server knows well come first with a note on their quirks. Each call reads 30 of data.gov.in's " +
         "results and returns the best of them; next_offset continues after those. Needs no API key and costs no quota.",
@@ -243,7 +276,7 @@ export function buildServer(data: DataGovIn, opts: { skills?: SkillCatalog; cont
       title: "Describe a data.gov.in dataset",
       description:
         "Get a data.gov.in dataset's title, publisher, sector, last update, total record count, fields (id, name, type) " +
-        "and one sample record. Call this before resource_data or resource_summary: filters, field lists, grouping and sorting " +
+        "and one sample record. Apply dataset guidance and warnings when present. Call this before resource_data or resource_summary: filters, field lists, grouping and sorting " +
         "take these field ids, and their letter case differs between datasets. The sample record shows how values are written " +
         "(for example \"Keralam\" or \"Kerala\", a date as dd/mm/yyyy), which filters must match exactly.",
       inputSchema: metaInput,
@@ -268,7 +301,7 @@ export function buildServer(data: DataGovIn, opts: { skills?: SkillCatalog; cont
         `At most ${MAX_LIMIT} records per call; page with next_offset. Returns total, count, offset, next_offset, ` +
         'and by default columns plus rows (one array per record); format "records" returns one object per record instead. ' +
         "Pass only the fields you need, and not the ones you filter on: large results are trimmed and paged. " +
-        "Row order can change between calls, so pages fetched separately may repeat or miss a few rows; " +
+        "Disclose partial pages. Row order can change between calls, so pages fetched separately may repeat or miss a few rows; " +
         "for counts, medians or averages over many rows, use resource_summary. " +
         "Number fields sort numerically. Check a date field's type in resource_meta: some datasets sort dates as dd/mm/yyyy text, " +
         "which is not date order; filter on the date instead.",
@@ -294,7 +327,7 @@ export function buildServer(data: DataGovIn, opts: { skills?: SkillCatalog; cont
         "exact-match filters, grouped by up to 3 fields (such as state). The server reads the records itself, up to " +
         `${SUMMARY_MAX_ROWS}, so there is nothing to page. Use it for questions like the median onion price by state on a date. ` +
         "min_value and max_value leave out values outside a range, for example prices typed per kg instead of per quintal. " +
-        "Group values are trimmed of surrounding spaces.",
+        "Group values are trimmed of surrounding spaces. Check units, coverage and exclusions before reporting results.",
       inputSchema: summaryInput,
       outputSchema: summaryOutput,
       annotations: readOnly,

@@ -10,10 +10,10 @@ const TEST = "http://127.0.0.1:8799";
 const MANDI = "9ef84268-d588-465a-a308-a864a43d0070";
 const KEY = "test-key-0123456789";
 
-async function connect(legacy = false, headers = {}) {
+async function connect(legacy = false, headers = {}, skills = true) {
   const client = new Client(
     { name: "workerd-test", version: "0" },
-    { capabilities: { extensions: { "io.modelcontextprotocol/skills": {} } }, versionNegotiation: { mode: legacy ? "legacy" : { pin: "2026-07-28" } } },
+    { capabilities: skills ? { extensions: { "io.modelcontextprotocol/skills": {} } } : {}, versionNegotiation: { mode: legacy ? "legacy" : { pin: "2026-07-28" } } },
   );
   await client.connect(new StreamableHTTPClientTransport(new URL(`${TEST}/mcp`), { requestInit: { headers } }));
   return client;
@@ -65,7 +65,7 @@ test("workerd: results land in the Cache API, without the key", async () => {
   assert.ok(!out.isError);
   let res;
   for (let i = 0; i < 20; i++) {
-    res = await fetch(`${TEST}/__edge?key=${encodeURIComponent(`v4:meta:${CPI}`)}`);
+    res = await fetch(`${TEST}/__edge?key=${encodeURIComponent(`v5:meta:${CPI}`)}`);
     if (res.status === 200) break;
     await new Promise((r) => setTimeout(r, 100)); // the write runs in waitUntil
   }
@@ -105,6 +105,22 @@ test("workerd: a foreign Origin is refused", async () => {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   });
   assert.equal(res.status, 403);
+});
+
+test("direct clients without skills and Claude plugins receive the same guidance", async (t) => {
+  const direct = await connect(false, {}, false);
+  t.after(() => direct.close());
+  const plugin = await connect(false, { "X-Data-Gov-In-Skills": "off", "X-Data-Gov-In-Plugin": "3.3.0" });
+  t.after(() => plugin.close());
+  const skill = "skill://indian-economic-data/SKILL.md";
+  assert.ok((await direct.listResources()).resources.some((r) => r.uri === skill));
+  assert.ok(!(await plugin.listResources()).resources.some((r) => r.uri === skill));
+  assert.deepEqual((await direct.listTools()).tools.map(t => t.name), (await plugin.listTools()).tools.map(t => t.name));
+  const args = { name: "resource_meta", arguments: { resource_id: MANDI } };
+  const meta = (await direct.callTool(args)).structuredContent;
+  assert.equal(meta.notice, undefined);
+  assert.match(meta.guidance.warnings.join(" "), /Keralam/);
+  assert.deepEqual((await plugin.callTool(args)).structuredContent.guidance, meta.guidance);
 });
 
 test("workerd: the rate limit answers 429 once exceeded", async () => {

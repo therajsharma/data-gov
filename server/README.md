@@ -2,19 +2,26 @@
 
 An MCP server for India's Open Government Data API, `api.data.gov.in`. One TypeScript core, two entries:
 
-- **Cloudflare Worker** (`src/worker.ts`): a remote, stateless MCP server at `/mcp`, behind OAuth 2.1. Users sign in with Google (allowed Workspace domains and listed addresses), then enter their own data.gov.in API key once, in the browser. The Claude Code plugin, claude.ai, Desktop, mobile and Cowork all connect to it; nothing is set up on the user's computer.
+- **Cloudflare Worker** (`src/worker.ts`): a remote, stateless MCP server at `/mcp`, behind OAuth 2.1. Users sign in with Google (allowed Workspace domains and listed addresses), then enter their own data.gov.in API key once, in the browser. Codex, the Claude Code plugin, claude.ai, Desktop, mobile and Cowork all connect to it; nothing is set up on the user's computer.
 - **stdio** (`src/stdio.ts`): the local server, as in v2, kept for offline use and as a fallback.
 
 Built on the official MCP TypeScript SDK v2 (`@modelcontextprotocol/server` 2.4.0), spec 2026-07-28 with the stateless 2025-era fallback, and `@cloudflare/workers-oauth-provider` 1.4.0.
 
 ## What it serves
 
+- **`search_datasets`** (read-only) finds datasets by topic and returns IDs, publishers and reporting periods when available.
 - **`resource_meta`** (read-only): a dataset's title, publisher, last update, record count and field ids.
 - **`resource_data`** (read-only): records, with exact-match filters, a field list, sorting and paging. By default the result is compact: `columns` once, then `rows`, one array per record (`format: "records"` gives one object per record). Results are kept under about 20,000 tokens (`MAX_RESULT_TOKENS`), below the 25,000 at which Claude's apps move a result to a file; past that they are trimmed and paged with `next_offset`. Text-field sorts fall back to the `.keyword` sub-field and the server remembers which fields need it.
 - **`resource_summary`** (read-only): count, min, quartiles, median, max and mean of one number field, grouped by up to 3 fields, over every record matching the filters. The server pages through data.gov.in itself (up to 10,000 records, 10 pages, 3 at a time), so "median onion price by state today" is one small answer.
 - **Skill `indian-economic-data`** over the MCP Skills extension. The plugin ships the skill itself and sends `X-Data-Gov-In-Skills: off`, so it isn't listed twice (`DATA_GOV_MCP_SKILLS=off` on stdio).
 
-All three tools declare output schemas. Results carry `retrieved_at`, so answers can say how fresh the data is.
+All four tools declare output schemas. Direct clients such as Codex can connect to the hosted `/mcp` URL with OAuth. They need no plugin headers. The server exposes `skill://indian-economic-data/SKILL.md` and `data-gov-in://datasets/known`. Clients that never read those resources still get dataset-specific `guidance` when they call `resource_meta` for a known ID.
+
+Metadata, record pages and summaries include a `citation` with a credential-free API endpoint, resource ID, retrieval time and available title, publisher and update date. The endpoint requires a key to query. Retrieval time does not identify the reporting period.
+
+For record pages and summaries, `coverage.complete` indicates whether this result covers all matching rows before numeric exclusions. It is null if the total is unknown. On a page, `records_read` counts rows returned after trimming. For summaries, check `excluded_values` and `groups_omitted` separately. Omitted groups still contribute to the overall statistics.
+
+Edit dataset guidance in `src/guidance.json`, then run `node scripts/skill-guidance.mjs` from the server directory. This updates the dataset table and mandi advice in the shared skill. The release check detects drift. Keep search labels and matching rules in `src/catalog.ts`.
 
 ## Speed and caching
 
