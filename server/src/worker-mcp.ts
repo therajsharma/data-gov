@@ -57,7 +57,7 @@ preloadSchemas();
 const MAX_BODY_BYTES = 64 * 1024;
 const DEFAULT_ORIGINS = ["https://claude.ai", "https://claude.com"];
 const REFUSED_KEY =
-  "data.gov.in refused your API key (HTTP 403). Reconnect this server in Claude to sign in again and enter a current key.";
+  "data.gov.in refused your API key (HTTP 403). Reconnect this server in your MCP client to sign in again and enter a current key.";
 
 // Per-isolate state, shared by every user and request.
 const tiered = new TieredCache(new MemoryCache(500, 16 * 1024 * 1024));

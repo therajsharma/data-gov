@@ -10,6 +10,7 @@
  * comes first for "consumer price index"), and it reports the query words each result lacks. So
  * results are re-ranked here: fewer missing words first, then the site's own order.
  */
+import guidance from "./guidance.json";
 import { UpstreamError } from "./upstream.js";
 import { VERSION } from "./version.js";
 
@@ -112,6 +113,28 @@ export const KNOWN_DATASETS: KnownDataset[] = [
     note: "Department of Posts, about 166,000 post offices: officename, pincode, district, statename, latitude, longitude.",
   },
 ];
+
+/** Shared with the skill table. Unknown datasets get no guessed advice. */
+export function datasetGuidance(resourceId: string) {
+  const datasets: Record<string, { notes: string }> = guidance.datasets;
+  if (!Object.hasOwn(datasets, resourceId)) return undefined;
+  const notes = datasets[resourceId].notes;
+  const current = "9ef84268-d588-465a-a308-a864a43d0070";
+  const history = "35985678-0d79-46b4-9ed6-6f13308a1d24";
+  if (resourceId !== current && resourceId !== history) return { notes };
+  const today = resourceId === current;
+  return {
+    notes,
+    units: "INR per quintal",
+    coverage: today ? "Current reporting day only" : "2002 to yesterday",
+    warnings: guidance.mandi,
+    recommended_grouping: today ? ["state", "variety"] : ["State", "Variety"],
+    related_datasets: [{
+      resource_id: today ? history : current,
+      purpose: today ? "Historical mandi prices" : "Current mandi prices",
+    }],
+  };
+}
 
 const KNOWN_BY_ID = new Map(KNOWN_DATASETS.map((d) => [d.resource_id, d]));
 

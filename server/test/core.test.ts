@@ -9,7 +9,7 @@ import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { MemoryCache, TieredCache, type CacheStore, type CachedValue } from "../src/cache.js";
-import { KNOWN_DATASETS, createCatalogFetch, plainText, queryWords } from "../src/catalog.js";
+import { KNOWN_DATASETS, createCatalogFetch, datasetGuidance, plainText, queryWords } from "../src/catalog.js";
 import { type CallLog, DataGovIn } from "../src/datagov.js";
 import { buildServer } from "../src/server.js";
 import { loadSkills } from "../src/skills.js";
@@ -167,6 +167,7 @@ test("filters, fields, numeric sort, numbers and next_offset", async () => {
   assert.equal(s.total, 3);
   assert.equal(s.offset, 0);
   assert.equal(s.next_offset, 2);
+  assert.deepEqual(s.coverage, { matching_records: 3, records_read: 2, complete: false });
   assert.ok(fake.stats.userAgents.every((ua) => ua.startsWith("data-gov-in-mcp/")));
 });
 
@@ -370,6 +371,8 @@ test("resource_summary: grouped statistics over every page, in one call", async 
     assert.equal(r[6], w.max, `${r[0]} max`);
   }
   assert.equal(s.overall.count, [...want.values()].reduce((a, w) => a + w.count, 0));
+  assert.deepEqual(s.coverage, { matching_records: 2500, records_read: 2500, complete: true,
+    excluded_values: 2500 - s.overall.count, groups_omitted: 0 });
   assert.match(s.note, /had no number/);
   assert.match(s.note, /outside the min_value\/max_value range/);
   assert.ok(out.content[0]!.text.length < 2_000, "a small answer");
@@ -388,6 +391,7 @@ test("resource_summary: overall only, max_rows, and no matches", async () => {
 
   const capped = await call("resource_summary", { resource_id: MANY, value_field: "Modal_Price", max_rows: 1500 });
   assert.equal(capped.structuredContent!.rows_read, 1500);
+  assert.equal(capped.structuredContent!.coverage.complete, false);
   assert.match(capped.structuredContent!.note, /cover 1500 of the 2500 matching records/);
 
   const none = await call("resource_summary", { resource_id: MANY, value_field: "Modal_Price", group_by: ["State"], filters: { State: "Atlantis" } });
@@ -541,4 +545,41 @@ test("pluginNotice: only for the plugin, only when a minor version or more behin
   assert.match(pluginNotice(h({ "X-Data-Gov-In-Plugin": "3.3.2" }), "3.4.0")!, /version 3\.3\.2 and the server is 3\.4\.0/);
   assert.equal(pluginNotice(h({ "X-Data-Gov-In-Plugin": "3.5.0" }), "3.4.0"), undefined, "a newer plugin is fine");
   assert.equal(pluginNotice(h({ "X-Data-Gov-In-Plugin": "garbage" }), "3.4.0"), undefined);
+});
+
+test("dataset guidance covers the catalogue and distinguishes today's mandi from history", () => {
+  for (const d of KNOWN_DATASETS) assert.ok(datasetGuidance(d.resource_id)?.notes, d.title);
+  const current = datasetGuidance(MANDI)!;
+  assert.deepEqual(current.recommended_grouping, ["state", "variety"]);
+  assert.match(current.warnings!.join(" "), /Keralam/);
+  assert.match(current.warnings!.join(" "), /per kg/);
+  const history = datasetGuidance(current.related_datasets![0]!.resource_id)!;
+  assert.deepEqual(history.recommended_grouping, ["State", "Variety"]);
+  assert.match(history.notes, /alphabetical/);
+  assert.match(datasetGuidance(CPI)!.notes, /2022-23.*MoSPI/);
+  assert.equal(datasetGuidance(MANY), undefined);
+});
+
+test("citations use the original response and never include a key or query", async () => {
+  const { call, fake } = await setup();
+  for (const name of ["resource_meta", "resource_data", "resource_summary"]) {
+    const result = await call(name, { resource_id: MANDI, ...(name === "resource_summary" ? { value_field: "modal_price" } : {}) });
+    const s = result.structuredContent!;
+    assert.deepEqual(s.citation, {
+      resource_id: MANDI, title: s.title, publisher: "Ministry of Agriculture",
+      updated_date: "2026-12-07T05:00:00Z", retrieved_at: s.retrieved_at,
+      source_url: `https://api.data.gov.in/resource/${MANDI}`,
+    });
+    assert.deepEqual(JSON.parse(result.content[0]!.text), s);
+  }
+  assert.equal(fake.stats.calls, 3);
+});
+
+test("unknown totals and absent publication dates are not inferred", async () => {
+  const data = new DataGovIn(async () => ({ records: [{ value: "10" }] }));
+  const page = await data.records({ resource_id: MANY, offset: 0, limit: 10 });
+  assert.deepEqual(page.coverage, { matching_records: null, records_read: 1, complete: null });
+  assert.equal(JSON.parse(JSON.stringify(page.citation)).updated_date, undefined);
+  const summary = await data.summary({ resource_id: MANY, value_field: "value" });
+  assert.equal((summary.coverage as { complete: unknown }).complete, null);
 });

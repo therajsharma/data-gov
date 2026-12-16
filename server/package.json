@@ -1,6 +1,6 @@
 {
   "name": "data-gov-in-mcp",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "private": true,
   "type": "module",
   "description": "MCP server for India Open Government Data (data.gov.in), for Cloudflare Workers and local stdio",

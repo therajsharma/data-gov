@@ -3,6 +3,12 @@
 Server (Cloudflare Worker) and Claude Code plugin share one version. A plugin release always follows a
 server deploy of the same version.
 
+## 3.4.0
+
+- Include known dataset guidance in metadata, even for clients without skill discovery.
+- Add citations to metadata, pages and summaries, and report coverage, exclusions and omitted groups.
+- Clarify client sign-in and recovery messages. Keep the Claude plugin headers and bundled skill unchanged.
+
 ## 3.3.0
 
 - New tool `search_datasets`: find data.gov.in datasets by a few words and get their resource IDs,

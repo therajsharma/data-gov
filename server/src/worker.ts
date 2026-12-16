@@ -34,7 +34,7 @@ export interface AppOptions {
   fetch?: typeof fetch;
 }
 
-const NO_KEY = JSON.stringify({ error: "This connection has no data.gov.in key. Reconnect the server in Claude to add one." });
+const NO_KEY = JSON.stringify({ error: "This connection has no data.gov.in key. Reconnect the server in your MCP client to add one." });
 const NOT_ALLOWED = JSON.stringify({ error: "Your account is no longer allowed on this server. Ask its administrator." });
 const json403 = (body: string) => new Response(body, { status: 403, headers: { "Content-Type": "application/json" } });
 

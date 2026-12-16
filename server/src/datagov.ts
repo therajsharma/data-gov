@@ -4,7 +4,7 @@
  * stdio and Worker entries.
  */
 import { type CacheStatus, type CacheStore, MemoryCache, TieredCache, sha256Hex } from "./cache.js";
-import { type CatalogFetch, type SearchQuery, createCatalogFetch, knownFor, searchDatasets } from "./catalog.js";
+import { type CatalogFetch, type SearchQuery, createCatalogFetch, datasetGuidance, knownFor, searchDatasets } from "./catalog.js";
 import { type ApiResponse, type Upstream, UpstreamError } from "./upstream.js";
 
 export interface CacheTtl {
@@ -128,8 +128,32 @@ const NO_SORT_MAPPING = /No mapping found for \[([A-Za-z0-9_.]+)\.keyword\] in o
 // The API returns offset as a string and total/count as numbers; give the model numbers throughout.
 const num = (v: unknown) => (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : v);
 
-/** Bump when the shape of cached results changes, so old entries are ignored. v4: meta has sample_record. */
-const CACHE_SCHEMA = "v4";
+/** Bump when the shape of cached results changes, so old entries are ignored. v5: pages and summaries retain citation fields. */
+const CACHE_SCHEMA = "v5";
+
+// Reuse the response already fetched. Never include request parameters (the API key is one).
+function citation(resourceId: string, d: Record<string, unknown>, fetchedAt: number) {
+  const orgs = Array.isArray(d.org) ? d.org : [d.org];
+  const publisher = orgs.filter((v): v is string => typeof v === "string" && !!v.trim()).join(", ");
+  return {
+    resource_id: resourceId,
+    source_url: `https://api.data.gov.in/resource/${resourceId}`,
+    title: typeof d.title === "string" ? d.title : undefined,
+    publisher: publisher || undefined,
+    updated_date: typeof d.updated_date === "string" ? d.updated_date : undefined,
+    retrieved_at: new Date(fetchedAt).toISOString(),
+  };
+}
+
+// A missing upstream count cannot establish completeness.
+function coverage(total: number | undefined, read: number, offset = 0) {
+  const known = typeof total === "number" && Number.isSafeInteger(total) && total >= 0;
+  return {
+    matching_records: known ? total : null,
+    records_read: read,
+    complete: known ? offset === 0 && read === total : null,
+  };
+}
 
 export interface DataGovInOptions {
   /** Share one across calls (and users): results are public data, the same whichever key fetched them. */
@@ -242,7 +266,8 @@ export class DataGovIn {
         ctx,
       );
       this.log?.({ tool: "resource_meta", cache: status, ms: Date.now() - started, upstreamCalls, ok: true });
-      return { ...value.data, retrieved_at: new Date(value.fetchedAt).toISOString() };
+      const source = citation(resourceId, value.data, value.fetchedAt);
+      return { ...value.data, guidance: datasetGuidance(resourceId), citation: source, retrieved_at: source.retrieved_at };
     } catch (e) {
       this.log?.({ tool: "resource_meta", cache: "miss", ms: Date.now() - started, upstreamCalls, ok: false, ...failureOf(e) });
       throw e;
@@ -318,6 +343,8 @@ export class DataGovIn {
         const out: Record<string, unknown> = {
           title: d.title,
           total,
+          citation: citation(q.resource_id, d, got.value.fetchedAt),
+          coverage: coverage(total, kept, offset),
           count: kept,
           offset,
           ...(typeof total === "number" && nextOffset < total ? { next_offset: nextOffset } : {}),
@@ -391,12 +418,12 @@ export class DataGovIn {
             for (const p of pages) all.push(...((p.records as Record<string, unknown>[] | undefined) ?? []));
           }
           const close = total === 0 ? await this.closeValues(q.resource_id, q.filters, exact.keyword, count) : undefined;
-          return { title: first.title, total, ...(close ? { close } : {}), ...aggregate(all.slice(0, maxRows), groupBy, q) };
+          return { title: first.title, org: first.org, updated_date: first.updated_date, total, ...(close ? { close } : {}), ...aggregate(all.slice(0, maxRows), groupBy, q) };
         },
         ctx,
       );
 
-      const d = got.value.data as ReturnType<typeof aggregate> & { title: unknown; total: unknown; close?: string };
+      const d = got.value.data as ReturnType<typeof aggregate> & { org: unknown; updated_date: unknown; title: unknown; total: unknown; close?: string };
       const notes: string[] = [];
       const total = d.total as number | undefined;
       if (total === 0 && q.filters && Object.keys(q.filters).length) notes.push(noMatchNote(q.filters, d.close));
@@ -434,6 +461,12 @@ export class DataGovIn {
       const out: Record<string, unknown> = {
         title: d.title,
         total,
+        citation: citation(q.resource_id, d, got.value.fetchedAt),
+        coverage: {
+          ...coverage(total, d.rows_read),
+          excluded_values: d.rows_read - d.values_used,
+          groups_omitted: dropped,
+        },
         rows_read: d.rows_read,
         values_used: d.values_used,
         value_field: q.value_field,
@@ -579,7 +612,7 @@ function sampleOf(rec: Record<string, unknown>): Record<string, unknown> {
 const textSortNote = (field: string) => `"${field}" is a text field, so it was sorted alphabetically (as "${field}.keyword").`;
 
 function pickRecords(d: ApiResponse): Record<string, unknown> & { total?: unknown; close?: string } {
-  return { title: d.title, total: num(d.total), count: num(d.count), offset: num(d.offset), records: d.records ?? [] };
+  return { title: d.title, org: d.org, updated_date: d.updated_date, total: num(d.total), count: num(d.count), offset: num(d.offset), records: d.records ?? [] };
 }
 
 function sorted(rec: Record<string, string> | undefined): [string, string][] {

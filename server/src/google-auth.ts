@@ -128,13 +128,13 @@ ${hint ? `<p>A key ending in <strong>${escape(hint)}</strong> is saved for your 
 </form>
 ${
   saving
-    ? `<p class="muted">The key is checked once with data.gov.in, then saved encrypted against your Google account, so you won't be asked for it again, on this or any other app or computer. It is only ever sent to api.data.gov.in. To replace or remove it later, reconnect this server in Claude and tick the box on the first page.</p>`
-    : `<p class="muted">The key is checked once with data.gov.in, then stored encrypted with your connection. Only this connection's token can unlock it, and it is only ever sent to api.data.gov.in. To change it, reconnect this server in Claude.</p>`
+    ? `<p class="muted">The key is checked once with data.gov.in, then saved encrypted against your Google account, so you won't be asked for it again, on this or any other app or computer. It is only ever sent to api.data.gov.in. To replace or remove it later, reconnect this server in your MCP client and tick the box on the first page.</p>`
+    : `<p class="muted">The key is checked once with data.gov.in, then stored encrypted with your connection. Only this connection's token can unlock it, and it is only ever sent to api.data.gov.in. To change it, reconnect this server in your MCP client.</p>`
 }
 ${
   hint
     ? `<form method="post" action="/apikey"><input type="hidden" name="state" value="${escape(state)}">
-<p class="muted">Or remove the saved key from this server. That also disconnects every Claude app connected with your account.</p>
+<p class="muted">Or remove the saved key from this server. That also disconnects every MCP client connected with your account.</p>
 <p><button name="action" value="forget">Remove my saved key and disconnect</button></p></form>`
     : ""
 }`,
@@ -142,18 +142,18 @@ ${
 }
 
 const privacy = (saving: boolean) => `<h1>Privacy</h1>
-<p>This server gives Claude read-only access to data.gov.in, India's open government data. Here is what it keeps about you.</p>
+<p>This server gives your MCP client read-only access to data.gov.in, India's open government data. Here is what it keeps about you.</p>
 <ul>
 <li><strong>Your Google account email and account id</strong>, to check that your domain or address is allowed and to tell connections apart. The server asks Google for nothing else, and keeps no Google tokens.</li>
 ${
   saving
-    ? `<li><strong>Your data.gov.in API key</strong>, saved encrypted against your Google account id, so you enter it only once. It is sent only to api.data.gov.in, to run your requests. To remove it, reconnect this server in Claude, tick the box on the first page, and choose "Remove my saved key". That also closes your connections.</li>`
+    ? `<li><strong>Your data.gov.in API key</strong>, saved encrypted against your Google account id, so you enter it only once. It is sent only to api.data.gov.in, to run your requests. To remove it, reconnect this server in your MCP client, tick the box on the first page, and choose "Remove my saved key". That also closes your connections.</li>`
     : `<li><strong>Your data.gov.in API key</strong>, encrypted inside your connection's record. It can be unlocked only with your connection's own token, which the server doesn't store. The key is sent only to api.data.gov.in, to run your requests.</li>`
 }
 <li><strong>Logs</strong>: each sign-in and each tool call, with your email, the tool, timings, the number of records and whether the cache answered. Never your key, and never what you asked data.gov.in for.</li>
 <li><strong>Cached results</strong>: public data.gov.in records are cached for up to an hour and shared between users, since they're the same for everyone. They carry no user details.</li>
 </ul>
-<p>Your connection lasts until you disconnect the server in Claude, until it goes unused for a year, or until the administrator revokes it. Ask the administrator of this server to remove your connection, your saved key or your logs.</p>`;
+<p>Your connection lasts until you disconnect the server in your MCP client, until it goes unused for a year, or until the administrator revokes it. Ask the administrator of this server to remove your connection, your saved key or your logs.</p>`;
 
 function errorPage(message: string, status = 400): Response {
   return html(page("Sign-in failed", `<h1>Sign-in failed</h1><p>${escape(message)}</p>`), new Headers(), status);
@@ -251,7 +251,7 @@ async function connect(oauth: OAuthHelpers, authRequest: AuthRequest, headers: H
   return redirect(headers, redirectTo);
 }
 
-/** Revoke every grant the user has (every connected Claude app). Returns how many were revoked. */
+/** Revoke every grant the user has (every connected MCP client). Returns how many were revoked. */
 async function revokeAll(oauth: OAuthHelpers, userId: string): Promise<number> {
   let revoked = 0;
   let cursor: string | undefined;
@@ -365,7 +365,7 @@ export async function handleAuthUi(
             "Key removed",
             `<h1>Your key is removed</h1>
 <p>The data.gov.in key saved for <strong>${escape(id.email)}</strong> is deleted from this server, and ${closed === 1 ? "1 connection" : `${closed} connections`} to it are closed.</p>
-<p>You can close this tab. To use this server again, connect it in Claude and enter a key.</p>`,
+<p>You can close this tab. To use this server again, connect it in your MCP client and enter a key.</p>`,
           ),
           resumed.headers,
         );
@@ -395,7 +395,7 @@ export async function handleAuthUi(
 
   if (url.pathname === "/" && request.method === "GET") {
     return html(page("data.gov.in MCP server", `<h1>data.gov.in MCP server</h1>
-<p>Add this server to Claude with the URL <code>${escape(url.origin)}/mcp</code>. You sign in with Google and enter your data.gov.in API key once, in the browser. After that, the connection stays signed in.</p>
+<p>Add this server to your MCP client (such as Claude or Codex) with the URL <code>${escape(url.origin)}/mcp</code>. You sign in with Google and enter your data.gov.in API key once, in the browser. After that, the connection stays signed in.</p>
 <p><a href="/privacy">Privacy</a></p>`));
   }
   if (url.pathname === "/privacy" && request.method === "GET") return html(page("Privacy", privacy(savedKeysEnabled(env))));
