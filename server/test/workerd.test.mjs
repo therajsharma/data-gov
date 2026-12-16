@@ -22,7 +22,7 @@ async function connect(legacy = false, headers = {}, skills = true) {
 test("workerd: the plugin's header leaves the skill out, tools stay", async () => {
   const client = await connect(false, { "X-Data-Gov-In-Skills": "off" });
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name), ["search_datasets", "resource_meta", "resource_data", "resource_summary"]);
+  assert.deepEqual(tools.map((t) => t.name), ["search_datasets", "resource_meta", "resource_data", "resource_summary", "list_known_datasets"]);
   await assert.rejects(client.readResource({ uri: "skill://indian-economic-data/SKILL.md" }));
   await client.close();
 });
@@ -31,7 +31,7 @@ test("workerd: MCP over HTTP, skill, and the Cache API", async () => {
   const client = await connect();
   assert.equal(client.getNegotiatedProtocolVersion?.(), "2026-07-28");
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name), ["search_datasets", "resource_meta", "resource_data", "resource_summary"]);
+  assert.deepEqual(tools.map((t) => t.name), ["search_datasets", "resource_meta", "resource_data", "resource_summary", "list_known_datasets"]);
   const skill = await client.readResource({ uri: "skill://indian-economic-data/SKILL.md" });
   assert.ok(skill.contents[0].text.length > 500);
   assert.ok(new SkillsClient(client).supported);
@@ -108,24 +108,30 @@ test("workerd: a foreign Origin is refused", async () => {
 });
 
 test("direct clients without skills and Claude plugins receive the same guidance", async (t) => {
-  const direct = await connect(false, {}, false);
+  const direct = await connect(false, { "X-Test-User": "direct" }, false);
   t.after(() => direct.close());
-  const plugin = await connect(false, { "X-Data-Gov-In-Skills": "off", "X-Data-Gov-In-Plugin": "3.3.0" });
+  const plugin = await connect(false, { "X-Test-User": "plugin", "X-Data-Gov-In-Skills": "off", "X-Data-Gov-In-Plugin": "3.4.0" });
   t.after(() => plugin.close());
   const skill = "skill://indian-economic-data/SKILL.md";
   assert.ok((await direct.listResources()).resources.some((r) => r.uri === skill));
   assert.ok(!(await plugin.listResources()).resources.some((r) => r.uri === skill));
   assert.deepEqual((await direct.listTools()).tools.map(t => t.name), (await plugin.listTools()).tools.map(t => t.name));
+  const registry = { name: "list_known_datasets", arguments: {} };
+  const listed = (await direct.callTool(registry)).structuredContent;
+  assert.equal(listed.count, 8);
+  assert.deepEqual(listed, (await plugin.callTool(registry)).structuredContent);
   const args = { name: "resource_meta", arguments: { resource_id: MANDI } };
   const meta = (await direct.callTool(args)).structuredContent;
   assert.equal(meta.notice, undefined);
   assert.match(meta.guidance.warnings.join(" "), /Keralam/);
-  assert.deepEqual((await plugin.callTool(args)).structuredContent.guidance, meta.guidance);
+  const bundled = (await plugin.callTool(args)).structuredContent;
+  assert.deepEqual(bundled.guidance, meta.guidance);
+  assert.match(bundled.notice, /claude plugin update/);
 });
 
 test("workerd: the rate limit answers 429 once exceeded", async () => {
-  // wrangler.test.jsonc allows 12 tool calls a minute per user; the tests above used some.
-  const client = await connect();
+  // Exercise the test binding with an independent per-user counter.
+  const client = await connect(false, { "X-Test-User": "limit-check" });
   let limited = false;
   for (let i = 0; i < 20 && !limited; i++) {
     try {

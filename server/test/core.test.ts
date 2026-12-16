@@ -67,7 +67,7 @@ test("2026-07-28: tools, annotations, output schemas, skill", async () => {
   const { client } = await setup();
   assert.equal(client.getNegotiatedProtocolVersion?.(), "2026-07-28");
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((t) => t.name), ["search_datasets", "resource_meta", "resource_data", "resource_summary"], "deterministic order");
+  assert.deepEqual(tools.map((t) => t.name), ["search_datasets", "resource_meta", "resource_data", "resource_summary", "list_known_datasets"], "deterministic order");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true);
     assert.ok(t.outputSchema, `${t.name} has an outputSchema`);
@@ -112,7 +112,7 @@ test("tools/list carries a public one-hour cache hint on 2026-07-28", async () =
 test("2025-era clients still work", async () => {
   const { client, call } = await setup({ legacy: true });
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 4);
+  assert.equal(tools.length, 5);
   const out = await call("resource_meta", { resource_id: CPI });
   assert.ok(!out.isError);
 });
@@ -450,6 +450,7 @@ test("search_datasets: every word first, known datasets pinned, markup and site 
   assert.equal(cpi.title, "Consumer Price Index (CPI) for Rural, Urban and Combined");
   assert.equal(cpi.publisher, "National Statistics Office, Ministry of Statistics and Programme Implementation");
   assert.equal(cpi.period, "2001-01-01 to 2023-12-31");
+  assert.equal(cpi.catalog_updated_at, cpi.updated);
   assert.equal(cpi.updated, "2025-12-06");
   assert.equal(cpi.api, true);
   assert.match(cpi.page!, /^https:\/\/www\.data\.gov\.in\/resource\//);
@@ -567,6 +568,9 @@ test("citations use the original response and never include a key or query", asy
     const s = result.structuredContent!;
     assert.deepEqual(s.citation, {
       resource_id: MANDI, title: s.title, publisher: "Ministry of Agriculture",
+      publisher_hierarchy: ["Ministry of Agriculture"],
+      reporting_period: { description: "Current reporting day only" },
+      resource_updated_at: "2026-12-07T05:00:00Z",
       updated_date: "2026-12-07T05:00:00Z", retrieved_at: s.retrieved_at,
       source_url: `https://api.data.gov.in/resource/${MANDI}`,
     });
@@ -582,4 +586,65 @@ test("unknown totals and absent publication dates are not inferred", async () =>
   assert.equal(JSON.parse(JSON.stringify(page.citation)).updated_date, undefined);
   const summary = await data.summary({ resource_id: MANY, value_field: "value" });
   assert.equal((summary.coverage as { complete: unknown }).complete, null);
+});
+
+test("registry works offline, preserves verified IDs and separates the two mandi schemas", async () => {
+  const { call, fake } = await setup();
+  const result = await call("list_known_datasets", {});
+  assert.ok(!result.isError);
+  const { datasets, count } = result.structuredContent!;
+  assert.equal(count, KNOWN_DATASETS.length);
+  assert.deepEqual(datasets.map((d: any) => d.resource_id), KNOWN_DATASETS.map(d => d.resource_id));
+  assert.equal(fake.stats.calls, 0);
+  const [today, history] = datasets;
+  assert.doesNotMatch(today.guidance.warnings.join(" "), /Arrival_Date|Commodity/);
+  assert.match(history.guidance.warnings.join(" "), /Arrival_Date/);
+  assert.match(history.guidance.warnings.join(" "), /`Variety`/);
+  assert.ok(datasets.every((d: any) => d.guidance.reporting_period));
+  assert.equal(datasets.find((d: any) => d.resource_id === RAINFALL).guidance.units, "mm");
+});
+
+test("zero matches suggest known aliases without rewriting the query or affecting other datasets", async () => {
+  const data = new DataGovIn(async () => ({ total: 0, records: [] }));
+  const q = { resource_id: MANDI, filters: { state: "Kerala" }, limit: 1, offset: 0 };
+  for (const out of [await data.records(q), await data.summary({ ...q, value_field: "modal_price" })]) {
+    assert.equal(out.total, 0);
+    assert.deepEqual(out.suggestions, [{ field: "state", requested: "Kerala", suggested: "Keralam", reason: "Known mandi dataset spelling" }]);
+    assert.match(String(out.note), /Keralam/);
+  }
+  assert.equal((await data.records({ ...q, resource_id: CPI })).suggestions, undefined);
+  assert.equal(q.filters.state, "Kerala");
+  const { call } = await setup();
+  const hit = await call("resource_data", q);
+  assert.ok(hit.structuredContent!.total > 0, "the fixture really stores Kerala");
+  assert.equal(hit.structuredContent!.suggestions, undefined);
+});
+
+test("partial summaries distinguish user, server and upstream limits", async () => {
+  const { call } = await setup();
+  const truncated = (await call("resource_summary", { resource_id: MANY, value_field: "Modal_Price", max_rows: 5 })).structuredContent!;
+  assert.equal(truncated.coverage.reason, "user_limit");
+  assert.equal(truncated.coverage.recommended_max_rows, 2500);
+  assert.match(truncated.note, /Raise max_rows/);
+  assert.doesNotMatch(truncated.note, /one date/);
+  assert.equal(truncated.methodology.excel_equivalent, "QUARTILE.INC");
+  const args = { resource_id: MANY, value_field: "v" };
+  const data = new DataGovIn(async (_, params) => ({ total: 12000, records: Array(Number(params.limit)).fill({ v: 1 }) }));
+  const capped = await data.summary(args);
+  assert.equal((capped.coverage as any).reason, "server_limit");
+  assert.match(String(capped.note), /partition/);
+  const short = await new DataGovIn(async () => ({ total: 50, records: [] })).summary(args);
+  assert.equal((short.coverage as any).reason, "upstream_shortfall");
+  const page = await call("resource_data", { resource_id: BIG, limit: 1000 });
+  assert.equal(page.structuredContent!.coverage.reason, "output_limit");
+});
+
+test("resource dates, reporting periods and full publisher hierarchy stay distinct", async () => {
+  const org = ["Ministry", "IMD", "IMD, Pune"];
+  const data = new DataGovIn(async () => ({ org, updated_date: "2019-05-09" }));
+  const meta = await data.meta(RAINFALL);
+  assert.deepEqual(meta.reporting_period, { start: "1901", end: "2017" });
+  assert.equal(meta.resource_updated_at, "2019-05-09");
+  assert.deepEqual((meta.citation as any).publisher_hierarchy, org);
+  assert.equal((meta.citation as any).publisher, "Ministry, IMD, Pune");
 });

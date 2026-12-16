@@ -18,7 +18,7 @@ export default {
       const hit = await (await caches.open("data-gov-in")).match(`${url.origin}/__cache/${encodeURIComponent(key)}`);
       return hit ? new Response(await hit.text(), { headers: { "x-cache-control": hit.headers.get("Cache-Control") ?? "" } }) : new Response("", { status: 404 });
     }
-    if (url.pathname === "/mcp") return serveMcp(request, env, ctx, { user: "tester", apiKey: KEY, upstreamFetch: fake.fetch });
+    if (url.pathname === "/mcp") return serveMcp(request, env, ctx, { user: request.headers.get("X-Test-User") ?? "tester", apiKey: KEY, upstreamFetch: fake.fetch });
     return new Response("not found", { status: 404 });
   },
 } satisfies ExportedHandler<McpEnv>;

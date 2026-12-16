@@ -9,17 +9,22 @@ Built on the official MCP TypeScript SDK v2 (`@modelcontextprotocol/server` 2.4.
 
 ## What it serves
 
+- **`list_known_datasets`** (read-only) takes `{}` and returns the bundled registry with guidance, without calling data.gov.in.
 - **`search_datasets`** (read-only) finds datasets by topic and returns IDs, publishers and reporting periods when available.
 - **`resource_meta`** (read-only): a dataset's title, publisher, last update, record count and field ids.
 - **`resource_data`** (read-only): records, with exact-match filters, a field list, sorting and paging. By default the result is compact: `columns` once, then `rows`, one array per record (`format: "records"` gives one object per record). Results are kept under about 20,000 tokens (`MAX_RESULT_TOKENS`), below the 25,000 at which Claude's apps move a result to a file; past that they are trimmed and paged with `next_offset`. Text-field sorts fall back to the `.keyword` sub-field and the server remembers which fields need it.
 - **`resource_summary`** (read-only): count, min, quartiles, median, max and mean of one number field, grouped by up to 3 fields, over every record matching the filters. The server pages through data.gov.in itself (up to 10,000 records, 10 pages, 3 at a time), so "median onion price by state today" is one small answer.
 - **Skill `indian-economic-data`** over the MCP Skills extension. The plugin ships the skill itself and sends `X-Data-Gov-In-Skills: off`, so it isn't listed twice (`DATA_GOV_MCP_SKILLS=off` on stdio).
 
-All four tools declare output schemas. Direct clients such as Codex can connect to the hosted `/mcp` URL with OAuth. They need no plugin headers. The server exposes `skill://indian-economic-data/SKILL.md` and `data-gov-in://datasets/known`. Clients that never read those resources still get dataset-specific `guidance` when they call `resource_meta` for a known ID.
+All five tools declare output schemas. Direct clients such as Codex can connect to the hosted `/mcp` URL with OAuth. They need no plugin headers. The server exposes `skill://indian-economic-data/SKILL.md` and `data-gov-in://datasets/known`. Clients that never read those resources still get dataset-specific `guidance` when they call `resource_meta` for a known ID.
 
 Metadata, record pages and summaries include a `citation` with a credential-free API endpoint, resource ID, retrieval time and available title, publisher and update date. The endpoint requires a key to query. Retrieval time does not identify the reporting period.
 
 For record pages and summaries, `coverage.complete` indicates whether this result covers all matching rows before numeric exclusions. It is null if the total is unknown. On a page, `records_read` counts rows returned after trimming. For summaries, check `excluded_values` and `groups_omitted` separately. Omitted groups still contribute to the overall statistics.
+
+Search reports `catalog_updated_at` (legacy `updated`). Check `resource_updated_at` (legacy `updated_date`) and the known `reporting_period` in metadata before using a dataset. Citations preserve `publisher_hierarchy`. On an empty result, `suggestions` can propose a dataset-specific spelling without changing the filter.
+
+For summaries, `coverage.reason` distinguishes `user_limit` (raise or omit `max_rows`), `server_limit` (partition above 10,000 rows) and `upstream_shortfall`. Record pages trimmed for size report `output_limit`. Quartiles use linear interpolation at zero-based position `(n - 1) * p` (Type 7, Excel QUARTILE.INC). Mean and quartiles are rounded to two decimal places. Min and max retain their input precision.
 
 Edit dataset guidance in `src/guidance.json`, then run `node scripts/skill-guidance.mjs` from the server directory. This updates the dataset table and mandi advice in the shared skill. The release check detects drift. Keep search labels and matching rules in `src/catalog.ts`.
 
