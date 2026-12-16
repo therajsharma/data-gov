@@ -4,7 +4,7 @@
  * stdio and Worker entries.
  */
 import { type CacheStatus, type CacheStore, MemoryCache, TieredCache, sha256Hex } from "./cache.js";
-import { type CatalogFetch, type DatasetHit, type SearchQuery, createCatalogFetch, datasetGuidance, filterSuggestions, knownFor, searchDatasets } from "./catalog.js";
+import { type CatalogFetch, type DatasetHit, type SearchQuery, aliasFor, createCatalogFetch, datasetGuidance, enrichHit, filterSuggestions, registryEntry, knownFor, searchDatasets } from "./catalog.js";
 import { type ApiResponse, type Upstream, UpstreamError } from "./upstream.js";
 
 export interface CacheTtl {
@@ -135,6 +135,10 @@ const CACHE_SCHEMA = "v5";
 function citation(resourceId: string, d: Record<string, unknown>, fetchedAt: number) {
   const orgs = Array.isArray(d.org) ? d.org : [d.org];
   const hierarchy = [...new Set(orgs.filter((v): v is string => typeof v === "string" && !!v.trim()).map(v => v.trim()))];
+  const entry = registryEntry(resourceId);
+  const agency = entry && "agency" in entry && typeof entry.agency === "string" ? entry.agency : undefined;
+  const enriched = agency && !hierarchy.includes(agency) && hierarchy.some(v => entry?.publisher.includes(v));
+  if (enriched) hierarchy.push(agency);
   // Preserve the full hierarchy while avoiding "IMD, IMD, Pune" in the display citation.
   const publisher = hierarchy.filter(org => !hierarchy.some(other => other.startsWith(org + ", "))).join(", ");
   const updated = typeof d.updated_date === "string" ? d.updated_date : undefined;
@@ -142,7 +146,9 @@ function citation(resourceId: string, d: Record<string, unknown>, fetchedAt: num
     resource_id: resourceId,
     source_url: `https://api.data.gov.in/resource/${resourceId}`,
     title: typeof d.title === "string" ? d.title : undefined,
-    publisher: publisher || undefined,
+    publisher: publisher || entry?.publisher,
+    publisher_source: enriched ? "resource_and_registry" : publisher ? "resource" : entry ? "verified_registry" : undefined,
+    registry_agency: enriched ? agency : undefined,
     publisher_hierarchy: hierarchy.length ? hierarchy : undefined,
     updated_date: updated,
     resource_updated_at: updated,
@@ -234,7 +240,7 @@ export class DataGovIn {
         ...(d.next_offset !== undefined ? { next_offset: d.next_offset } : {}),
         ...(notes.length ? { note: notes.join(" ") } : {}),
         retrieved_at: new Date(got.value.fetchedAt).toISOString(),
-        datasets: d.hits.map((hit) => ({ ...hit, catalog_updated_at: hit.updated })),
+        datasets: d.hits.map(enrichHit),
       };
     } catch (e) {
       this.log?.({ tool: "search_datasets", cache: "miss", ms: Date.now() - started, upstreamCalls, ok: false, ...failureOf(e) });
@@ -246,7 +252,7 @@ export class DataGovIn {
         offset: 0,
         note: `${e.message} These datasets this server knows well match your words.`,
         retrieved_at: new Date().toISOString(),
-        datasets: known.map((k) => ({ resource_id: k.resource_id, title: k.title, api: true, known: k.note })),
+        datasets: known.map((k) => enrichHit({ resource_id: k.resource_id, title: k.title, api: true, known: k.note })),
       };
     }
   }
@@ -485,6 +491,7 @@ export class DataGovIn {
           quartiles: "linear_interpolation_type_7",
           excel_equivalent: "QUARTILE.INC",
           rounding_decimal_places: 2,
+          rounding: "JavaScript Math.round(value * 100) / 100, ties toward positive infinity after binary scaling",
           rounded_statistics: ["mean", "p25", "median", "p75"],
         },
         rows_read: d.rows_read,
@@ -658,11 +665,14 @@ function failureOf(e: unknown): { error: string; status?: number; attempts?: num
 }
 
 function emptyResultHints(q: RecordsQuery | SummaryQuery, total: number | undefined, close: string | undefined, notes: string[]) {
-  if (total !== 0 || !q.filters || !Object.keys(q.filters).length) return {};
+  if (aliasFor(q.resource_id, q.filters)) {
+    notes.push("Historical Kerala and Keralam records overlap by date. Coverage refers only to the exact filter. Check both spellings.");
+  }
+  if (total !== 0 || !q.filters || !Object.keys(q.filters).length) return { suggestions: [] };
   const suggestions = filterSuggestions(q.resource_id, q.filters);
   notes.push(noMatchNote(q.filters, close));
   for (const s of suggestions) notes.push(`Try "${s.suggested}" for ${s.field}. No substitution was made.`);
-  return suggestions.length ? { suggestions } : {};
+  return { suggestions };
 }
 
 function summaryLimit(total: number | undefined, read: number, limit: number, notes: string[]) {
@@ -671,7 +681,7 @@ function summaryLimit(total: number | undefined, read: number, limit: number, no
     return {};
   }
   if (read >= total) return {};
-  const prefix = `These figures cover ${read} of the ${total} matching records. `;
+  const prefix = `These figures cover ${read} of the ${total} matching records. These are the first rows retrieved, not a random sample. `;
   if (read < limit) {
     notes.push(prefix + "The upstream pages returned fewer rows than requested. Retry or query smaller partitions.");
     return { reason: "upstream_shortfall" };

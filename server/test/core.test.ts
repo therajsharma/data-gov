@@ -567,8 +567,9 @@ test("citations use the original response and never include a key or query", asy
     const result = await call(name, { resource_id: MANDI, ...(name === "resource_summary" ? { value_field: "modal_price" } : {}) });
     const s = result.structuredContent!;
     assert.deepEqual(s.citation, {
-      resource_id: MANDI, title: s.title, publisher: "Ministry of Agriculture",
-      publisher_hierarchy: ["Ministry of Agriculture"],
+      resource_id: MANDI, title: s.title, publisher: "Ministry of Agriculture, Directorate of Marketing and Inspection (DMI)",
+      publisher_hierarchy: ["Ministry of Agriculture", "Directorate of Marketing and Inspection (DMI)"],
+      publisher_source: "resource_and_registry", registry_agency: "Directorate of Marketing and Inspection (DMI)",
       reporting_period: { description: "Current reporting day only" },
       resource_updated_at: "2026-12-07T05:00:00Z",
       updated_date: "2026-12-07T05:00:00Z", retrieved_at: s.retrieved_at,
@@ -612,12 +613,12 @@ test("zero matches suggest known aliases without rewriting the query or affectin
     assert.deepEqual(out.suggestions, [{ field: "state", requested: "Kerala", suggested: "Keralam", reason: "Known mandi dataset spelling" }]);
     assert.match(String(out.note), /Keralam/);
   }
-  assert.equal((await data.records({ ...q, resource_id: CPI })).suggestions, undefined);
+  assert.deepEqual((await data.records({ ...q, resource_id: CPI })).suggestions, []);
   assert.equal(q.filters.state, "Kerala");
   const { call } = await setup();
   const hit = await call("resource_data", q);
   assert.ok(hit.structuredContent!.total > 0, "the fixture really stores Kerala");
-  assert.equal(hit.structuredContent!.suggestions, undefined);
+  assert.deepEqual(hit.structuredContent!.suggestions, []);
 });
 
 test("partial summaries distinguish user, server and upstream limits", async () => {
@@ -647,4 +648,28 @@ test("resource dates, reporting periods and full publisher hierarchy stay distin
   assert.equal(meta.resource_updated_at, "2019-05-09");
   assert.deepEqual((meta.citation as any).publisher_hierarchy, org);
   assert.equal((meta.citation as any).publisher, "Ministry, IMD, Pune");
+});
+
+const HISTORY_ID = "35985678-0d79-46b4-9ed6-6f13308a1d24";
+
+test("historical exact filters warn on hits and suggest either spelling on misses", async () => {
+  for (const State of ["Kerala", "Keralam"]) {
+    const q = { resource_id: HISTORY_ID, filters: { State }, offset: 0, limit: 1 };
+    const hit = new DataGovIn(async () => ({ total: 1, records: [{ State }] }));
+    assert.match(String((await hit.records(q)).note), /overlap/);
+    const none = new DataGovIn(async () => ({ total: 0, records: [] }));
+    const out = await none.summary({ ...q, value_field: "Modal_Price" });
+    assert.equal((out.suggestions as any[])[0].suggested, State === "Kerala" ? "Keralam" : "Kerala");
+  }
+  assert.doesNotMatch(datasetGuidance(HISTORY_ID)!.warnings!.join(" "), /finds nothing/);
+});
+
+test("pinned CPI fallback provides provenance and distinguishes catalogue from fiscal years", async () => {
+  const { call } = await setup();
+  const hit = (await call("search_datasets", { query: "consumer price index" })).structuredContent!.datasets[0];
+  assert.equal(hit.publisher, "Rajya Sabha");
+  assert.ok(hit.registry_fields.includes("publisher"));
+  assert.match(hit.page, /retail-inflation/);
+  assert.equal(hit.catalog_updated_at, "2023-05-30");
+  assert.equal(hit.reporting_period.end, "2022-23");
 });

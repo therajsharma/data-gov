@@ -118,11 +118,44 @@ export const KNOWN_DATASETS: KnownDataset[] = [
   },
 ];
 
-// Suggest a known spelling only on empty results. Never change the user's filters.
-export function filterSuggestions(resourceId: string, filters?: Record<string, string>) {
-  const field = resourceId === CURRENT_MANDI ? "state" : resourceId === MANDI_HISTORY ? "State" : undefined;
-  if (!field || filters?.[field]?.trim().toLowerCase() !== "kerala") return [];
-  return [{ field, requested: filters[field], suggested: "Keralam", reason: "Known mandi dataset spelling" }];
+// Alias sets are scoped to one dataset and one exact upstream field.
+const aliasSets = [
+  { resourceId: MANDI_HISTORY, field: "State", values: ["Kerala", "Keralam"] },
+];
+
+export function aliasFor(resourceId: string, filters?: Record<string, string>) {
+  return aliasSets.find(a => a.resourceId === resourceId &&
+    a.values.some(v => v.toLowerCase() === filters?.[a.field]?.trim().toLowerCase()));
+}
+
+export function filterSuggestions(resourceId: string, filters: Record<string, string>) {
+  const alias = aliasFor(resourceId, filters);
+  const field = alias?.field ?? "state";
+  const requested = filters[field];
+  if (!alias && (resourceId !== CURRENT_MANDI || requested?.trim().toLowerCase() !== "kerala")) return [];
+  return (alias?.values ?? ["Keralam"]).filter(v => v !== requested)
+    .map(suggested => ({ field, requested, suggested, reason: "Known mandi dataset spelling" }));
+}
+
+export function registryEntry(id: string) {
+  return Object.hasOwn(guidance.datasets, id) ? guidance.datasets[id as keyof typeof guidance.datasets] : undefined;
+}
+
+// Label pinned fallbacks and keep the catalogue's literal date separate from verified coverage.
+export function enrichHit(hit: DatasetHit) {
+  const entry = registryEntry(hit.resource_id);
+  const extra: Partial<DatasetHit> = {};
+  if (entry) {
+    if (!hit.publisher) extra.publisher = entry.publisher;
+    if (!hit.page && "page" in entry) extra.page = entry.page;
+    if (!hit.updated && "catalog_updated_at" in entry) extra.updated = entry.catalog_updated_at;
+  }
+  return {
+    ...hit, ...extra, catalog_period: hit.period, catalog_updated_at: hit.updated ?? extra.updated,
+    reporting_period: entry?.reporting_period,
+    reporting_period_source: entry ? "verified_registry" : undefined,
+    registry_fields: Object.keys(extra),
+  };
 }
 
 /** Shared with the skill table. Unknown datasets get no guessed advice. */
@@ -140,7 +173,7 @@ export function datasetGuidance(resourceId: string) {
   return {
     ...base,
     coverage: today ? "Current reporting day only" : "2002 to yesterday",
-    warnings: today ? guidance.mandi : [
+    warnings: today ? [...guidance.mandi, ...guidance.currentWarnings] : [
       ...guidance.mandi.map((s) => s.replace("`variety`", "`Variety`")),
       ...guidance.historyWarnings,
     ],
