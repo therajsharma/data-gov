@@ -55,6 +55,7 @@ const dataInput = z.object({
   limit: z.number().int().min(1).max(MAX_LIMIT).default(100),
   offset: z.number().int().min(0).max(10_000_000).default(0),
   filters: filtersInput,
+  resolve_aliases: z.boolean().optional().describe("Default false. For historical mandi State Kerala or Keralam, combine both overlapping spellings. Omit sort. State grouping uses Kerala."),
   fields: z
     .array(fieldId)
     .max(100)
@@ -72,6 +73,7 @@ const summaryInput = z.object({
   value_field: fieldId.describe('The number field to summarize, e.g. "modal_price".'),
   group_by: z.array(fieldId).max(3).optional().describe('Up to 3 fields to group by, e.g. ["state"]. Leave out for one overall summary.'),
   filters: filtersInput,
+  resolve_aliases: z.boolean().optional().describe("Default false. For historical mandi State Kerala or Keralam, combine both overlapping spellings. Omit sort. State grouping uses Kerala."),
   min_value: z.number().optional().describe("Leave out values below this, e.g. prices typed per kg instead of per quintal."),
   max_value: z.number().optional().describe("Leave out values above this."),
   max_rows: z
@@ -95,10 +97,18 @@ const suggestions = z.array(z.object({
   field: z.string(), requested: z.string(), suggested: z.string(), reason: z.string(),
 })).optional();
 
+const resolution = z.object({
+  field: z.string(), requested: z.string(), resolution: z.literal("dataset_alias"),
+  queried_values: z.array(z.string()), matched_values: z.array(z.string()),
+  matching_records_by_value: z.record(z.string(), z.number()), canonical_value: z.string(),
+}).optional();
+
 const guidanceSchema = z.object({
   reporting_period: reportingPeriod,
   notes: z.string(),
   units: z.string().optional(),
+  field_units: z.record(z.string(), z.string()).optional(),
+  unit_source: z.string().optional(),
   coverage: z.string().optional(),
   warnings: z.array(z.string()).optional(),
   recommended_grouping: z.array(z.string()).optional(),
@@ -182,6 +192,7 @@ const searchOutput = z.looseObject({
 
 const dataOutput = z.looseObject({
   suggestions,
+  filter_resolution: resolution,
   citation,
   coverage,
   title: z.unknown().optional(),
@@ -208,6 +219,7 @@ const statsOutput = z.object({
 
 const summaryOutput = z.looseObject({
   suggestions,
+  filter_resolution: resolution,
   methodology: z.object({
     quartiles: z.string(),
     excel_equivalent: z.string(),
@@ -241,6 +253,7 @@ const instructions = (hasSkill: boolean) =>
   "Use list_known_datasets or data-gov-in://datasets/known for verified IDs. Otherwise call search_datasets with a few words. " +
   "Inspect resource_meta before querying. Apply guidance, check units and coverage dates, and match field IDs and values exactly. " +
   "Use resource_summary for statistics and resource_data for records. Convert numeric strings before arithmetic. " +
+  "For historical Kerala mandi totals, set resolve_aliases=true with State Kerala to include both spellings. " +
   "Disclose incomplete coverage, omitted groups and exclusions. Cite title, publisher, source URL and updated_date when available. " +
   "The retrieval date is not the reporting period. Pass notices to the user once.";
 

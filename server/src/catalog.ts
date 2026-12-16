@@ -162,12 +162,14 @@ export function enrichHit(hit: DatasetHit) {
 export function datasetGuidance(resourceId: string) {
   const datasets: Record<string, {
     notes: string;
+    field_units: Record<string, string>;
+    unit_source?: string;
     reporting_period: { start?: string; end?: string; description?: string };
     units?: string;
   }> = guidance.datasets;
   if (!Object.hasOwn(datasets, resourceId)) return undefined;
-  const { notes, reporting_period, units } = datasets[resourceId];
-  const base = { notes, reporting_period, units };
+  const { notes, reporting_period, units, field_units, unit_source } = datasets[resourceId];
+  const base = { notes, reporting_period, units, field_units, unit_source };
   if (resourceId !== CURRENT_MANDI && resourceId !== MANDI_HISTORY) return base;
   const today = resourceId === CURRENT_MANDI;
   return {

@@ -39,7 +39,7 @@ If a call fails with HTTP 521 or 523, the server could not reach data.gov.in. Wa
 - **Market names** carry stray trailing spaces and change over time: Lasalgaon appears as "Lasalgaon" until November 2025 and as "APMC Lasalgaon " from August 2026. `resource_summary` trims spaces when grouping. A filter needs the stored name, trailing space included: if a market filter matches nothing, the note lists the stored names that share words with it.
 - **Missing days.** A valid market or state with no records on a date usually just didn't report that day (holidays, for example).
 - **Current mandi only.** Kerala is stored as "Keralam". Check stored values if spelling changes.
-- **Historical state names.** Both "Kerala" and "Keralam" occur, even on the same date. Exact filters can miss part of the state. Check both spellings before reporting totals.
+- **Historical state names.** Both "Kerala" and "Keralam" occur, even on the same date. Exact filters can miss part of the state. Check both spellings before reporting totals. Set resolve_aliases to true on a State filter for either spelling to include both. Raw records keep their spelling.
 - **Long-run trends.** The history is too large to read whole. Summarize one date at a time, for example one mid-month weekday per month, with `resource_summary` filtered on Commodity and Arrival_Date. The set of reporting states changes over time (Tamil Nadu's farmer markets joined in late 2023), so compare the same states across years.
 
 ## Notes

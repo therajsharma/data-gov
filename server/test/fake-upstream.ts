@@ -3,6 +3,7 @@
  * mandi-prices dataset shape, including the Elasticsearch text-field sort error.
  */
 export const MANDI = "9ef84268-d588-465a-a308-a864a43d0070";
+export const HISTORY = "35985678-0d79-46b4-9ed6-6f13308a1d24";
 export const CPI = "352b3616-9d3d-42e5-80af-7d21a2a53fab";
 export const BIG = "00000000-0000-4000-8000-000000000b16";
 export const FLAKY = "00000000-0000-4000-8000-00000000f1a7";
@@ -34,6 +35,7 @@ export const WORDY_ROWS = [
  */
 const TEXT_FIELDS: Record<string, string[]> = {
   "9ef84268-d588-465a-a308-a864a43d0070": ["state", "commodity", "arrival_date"],
+  [HISTORY]: ["State"],
   [WORDY]: ["state", "market", "commodity"],
 };
 const words = (v: unknown) => new Set(String(v ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
@@ -168,12 +170,19 @@ export function createFakeUpstream(expectedKey: string, delayMs = 0) {
       const records = Array.from({ length: limit }, (_, i) => ({ row: offset + i, text: "x".repeat(400) }));
       return Response.json({ title: "Big", total: 5000, count: records.length, offset: String(offset), records, field: [] });
     }
-    if (id !== MANDI && id !== CPI && id !== FLAKY && id !== EDGE_FLAKY && id !== MANY && id !== WORDY) {
+    if (id !== MANDI && id !== HISTORY && id !== CPI && id !== FLAKY && id !== EDGE_FLAKY && id !== MANY && id !== WORDY) {
       return Response.json({ status: "error", message: "Meta not found" });
     }
 
     const text = new Set(TEXT_FIELDS[id] ?? []);
     let rows: Record<string, unknown>[] = id === MANY ? [...MANY_ROWS] : id === WORDY ? [...WORDY_ROWS] : [...ROWS];
+    if (id === HISTORY) rows = [
+      { State: "Kerala", Commodity: "Onion", Modal_Price: "100" },
+      { State: "Kerala", Commodity: "Onion", Modal_Price: "100" },
+      { State: "Kerala", Commodity: "Onion", Modal_Price: "200" },
+      { State: "Keralam", Commodity: "Onion", Modal_Price: "900" },
+      { State: "Keralam", Commodity: "Rice", Modal_Price: "500" },
+    ];
     for (const [k, v] of url.searchParams) {
       const m = /^filters\[(.+)\]$/.exec(k);
       if (!m) continue;

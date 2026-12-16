@@ -3,6 +3,13 @@
 Server (Cloudflare Worker) and Claude Code plugin share one version. A plugin release always follows a
 server deploy of the same version.
 
+## 3.6.0
+
+- Opt in to combined Kerala and Keralam historical mandi queries with `resolve_aliases`. The server keeps exact matching by default, warns on overlapping spellings and preserves all observations.
+- Report matched spellings and counts. Calculate combined statistics from raw values under one shared budget.
+- Add field units and provenance, distinguish verified periods from catalogue dates, and fill known search hits from the registry.
+- Cap intraday mandi and air-quality caches at 15 minutes. Refresh historical guidance, empty-result suggestions and sampling notes.
+
 ## 3.5.0
 
 - List all verified IDs and dataset guidance with `list_known_datasets`, including on clients without MCP resources.

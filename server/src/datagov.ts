@@ -62,6 +62,7 @@ export interface RecordsQuery {
   limit: number;
   offset: number;
   filters?: Record<string, string>;
+  resolve_aliases?: boolean;
   fields?: string[];
   sort?: Record<string, "asc" | "desc">;
   /** "rows" (default): column names once, then one array per record. "records": one object per record. */
@@ -75,6 +76,7 @@ export interface SummaryQuery {
   /** Up to 3 fields to group by, e.g. ["state"]. None: one overall summary. */
   group_by?: string[];
   filters?: Record<string, string>;
+  resolve_aliases?: boolean;
   /** Values below min_value or above max_value are left out (e.g. a price typed per kg instead of per quintal). */
   min_value?: number;
   max_value?: number;
@@ -257,6 +259,13 @@ export class DataGovIn {
     }
   }
 
+  private ttlFor(resourceId: string, kind: "meta" | "data") {
+    const entry = registryEntry(resourceId);
+    const ttl = this.ttl[kind];
+    return entry && "cache_seconds" in entry && typeof entry.cache_seconds === "number"
+      ? Math.min(ttl, entry.cache_seconds) : ttl;
+  }
+
   async meta(resourceId: string, ctx: CallContext = {}): Promise<Record<string, unknown>> {
     const started = Date.now();
     let upstreamCalls = 0;
@@ -264,7 +273,7 @@ export class DataGovIn {
     try {
       const { value, status } = await this.cache.getOrLoad(
         key,
-        this.ttl.meta,
+        this.ttlFor(resourceId, "meta"),
         async () => {
           upstreamCalls++;
           const d = await this.upstream(resourceId, { limit: "1" });
@@ -293,12 +302,83 @@ export class DataGovIn {
     }
   }
 
+  /**
+   * Read disjoint exact-value partitions in registry order. One global offset, row limit
+   * and page budget. Count every partition even if the requested window ends in the first.
+   * A failed partition aborts the whole query, so it cannot be cached as complete.
+   */
+  private async aliasWindow(
+    alias: NonNullable<ReturnType<typeof aliasFor>>,
+    base: Record<string, string>,
+    offset: number,
+    limit: number,
+    count: () => void,
+  ) {
+    const field = alias.field;
+    const key = Object.hasOwn(base, `filters[${field}.keyword]`) ? `filters[${field}.keyword]` : `filters[${field}]`;
+    const rows: Record<string, unknown>[] = [];
+    const totals: Record<string, number> = {};
+    let source: ApiResponse | undefined;
+    let remainingPages = SUMMARY_MAX_PAGES;
+    let skip = offset;
+    let total = 0;
+    let short = false;
+    let pageBudgetHit = false;
+    for (const [index, value] of alias.values.entries()) {
+      let position = skip;
+      let matches: number | undefined;
+      // Leave at least one request for each later partition's count.
+      const reserve = alias.values.length - index - 1;
+      do {
+        const size = Math.max(1, Math.min(PAGE, short ? 1 : limit - rows.length));
+        count();
+        remainingPages--;
+        const page = await this.upstream(alias.resourceId, {
+          ...base, [key]: value, offset: String(position), limit: String(size),
+        });
+        const n = num(page.total);
+        if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 ||
+            (matches !== undefined && matches !== n) ||
+            (page.offset != null && num(page.offset) !== position)) {
+          throw new UpstreamError("Could not verify the alias page totals or offsets. Retry with narrower filters.", "api");
+        }
+        matches = n;
+        if (!source || (n > 0 && total === 0)) source = page;
+        if (short || position >= n || rows.length >= limit) break;
+        const batch = (page.records ?? []) as Record<string, unknown>[];
+        if (!batch.length) {
+          if (offset || !rows.length) throw new UpstreamError("Missing alias page. Retry with narrower filters.", "api");
+          short = true;
+          break;
+        }
+        if (batch.length > size || position + batch.length > n ||
+            batch.some(row => field in row && row[field] !== value)) {
+          throw new UpstreamError("Unexpected records for an exact alias partition. Retry with narrower filters.", "api");
+        }
+        rows.push(...batch);
+        position += batch.length;
+      } while (position < matches && rows.length < limit && remainingPages > reserve);
+      if (position < matches && rows.length < limit && !short) {
+        short = true;
+        pageBudgetHit = remainingPages === reserve;
+      }
+      totals[value] = matches;
+      skip = Math.max(0, skip - matches);
+      total += matches;
+    }
+    return {
+      title: source?.title, org: source?.org, updated_date: source?.updated_date,
+      total, offset, records: rows, alias_counts: totals, page_budget_hit: pageBudgetHit,
+    };
+  }
+
   async records(q: RecordsQuery, ctx: CallContext = {}): Promise<Record<string, unknown>> {
     const started = Date.now();
     let upstreamCalls = 0;
     const count = () => void upstreamCalls++;
 
     try {
+      const alias = resolveFilter(q);
       const exact = await this.filterParams(q.resource_id, q.filters, ctx, count);
       const base: Record<string, string> = { limit: String(q.limit), offset: String(q.offset), ...exact.params };
       if (q.fields?.length) base.fields = q.fields.join(",");
@@ -313,13 +393,14 @@ export class DataGovIn {
       for (let attempt = 0; ; attempt++) {
         const params = { ...base };
         for (const [k, v] of order) params[`sort[${k}]`] = v;
-        const key = `${CACHE_SCHEMA}:data:${q.resource_id}:${await sha256Hex(canonical(params))}`;
+        const key = `${CACHE_SCHEMA}:${alias ? "aliases-v1:" : ""}data:${q.resource_id}:${await sha256Hex(canonical(params))}`;
         let got: { value: { data: Record<string, unknown>; fetchedAt: number }; status: CacheStatus };
         try {
           got = await this.cache.getOrLoad(
             key,
-            this.ttl.data,
+            this.ttlFor(q.resource_id, "data"),
             async () => {
+              if (alias) return this.aliasWindow(alias, params, q.offset, q.limit, count);
               upstreamCalls++;
               const page = pickRecords(await this.upstream(q.resource_id, params));
               if (page.total === 0) page.close = await this.closeValues(q.resource_id, q.filters, exact.keyword, count);
@@ -343,7 +424,7 @@ export class DataGovIn {
 
         const d = got.value.data;
         const total = d.total as number | undefined;
-        const suggestions = emptyResultHints(q, total, d.close as string | undefined, notes);
+        const suggestions = resultHints(q, total, d.close as string | undefined, notes, d.alias_counts);
         const records = ((d.records as Record<string, unknown>[] | undefined) ?? []);
         const asRows = (q.format ?? "rows") === "rows";
         const columns = asRows ? columnsOf(records, q.fields) : [];
@@ -406,6 +487,7 @@ export class DataGovIn {
     const count = () => void upstreamCalls++;
 
     try {
+      const alias = resolveFilter(q);
       const exact = await this.filterParams(q.resource_id, q.filters, ctx, count);
       const base: Record<string, string> = { fields: fields.join(","), ...exact.params };
       const keyParams: Record<string, string> = {
@@ -416,12 +498,20 @@ export class DataGovIn {
         ...(q.min_value !== undefined ? { min_value: String(q.min_value) } : {}),
         ...(q.max_value !== undefined ? { max_value: String(q.max_value) } : {}),
       };
-      const key = `${CACHE_SCHEMA}:summary:${q.resource_id}:${await sha256Hex(canonical(keyParams))}`;
+      const key = `${CACHE_SCHEMA}:${alias ? "aliases-v1:" : ""}summary:${q.resource_id}:${await sha256Hex(canonical(keyParams))}`;
 
       const got = await this.cache.getOrLoad(
         key,
-        this.ttl.data,
+        this.ttlFor(q.resource_id, "data"),
         async () => {
+          if (alias) {
+            const { records, ...meta } = await this.aliasWindow(alias, base, 0, maxRows, count);
+            // Aggregate once over all observations. Keep original spellings in record pages.
+            if (groupBy.includes(alias.field)) {
+              for (let i = 0; i < records.length; i++) records[i] = { ...records[i], [alias.field]: alias.values[0] };
+            }
+            return { ...meta, ...aggregate(records, groupBy, q) };
+          }
           const fetchPage = async (offset: number, limit: number) => {
             upstreamCalls++;
             return this.upstream(q.resource_id, { ...base, limit: String(limit), offset: String(offset) });
@@ -446,11 +536,11 @@ export class DataGovIn {
         ctx,
       );
 
-      const d = got.value.data as ReturnType<typeof aggregate> & { org: unknown; updated_date: unknown; title: unknown; total: unknown; close?: string };
+      const d = got.value.data as ReturnType<typeof aggregate> & { org: unknown; updated_date: unknown; title: unknown; total: unknown; alias_counts?: unknown; page_budget_hit?: boolean; close?: string };
       const notes: string[] = [];
       const total = d.total as number | undefined;
-      const suggestions = emptyResultHints(q, total, d.close, notes);
-      const partial = summaryLimit(total, d.rows_read, maxRows, notes);
+      const suggestions = resultHints(q, total, d.close, notes, d.alias_counts);
+      const partial = summaryLimit(total, d.rows_read, maxRows, notes, d.page_budget_hit);
       if (d.not_a_number) notes.push(`${d.not_a_number} records had no number in "${q.value_field}" and were left out.`);
       if (d.out_of_range) notes.push(`${d.out_of_range} values outside the min_value/max_value range were left out.`);
       if (groupBy.length && d.values_used === 0 && d.rows_read > 0) {
@@ -664,9 +754,35 @@ function failureOf(e: unknown): { error: string; status?: number; attempts?: num
   };
 }
 
-function emptyResultHints(q: RecordsQuery | SummaryQuery, total: number | undefined, close: string | undefined, notes: string[]) {
+function resolveFilter(q: RecordsQuery | SummaryQuery) {
+  if (!q.resolve_aliases) return undefined;
+  const alias = aliasFor(q.resource_id, q.filters);
+  if (!alias || Object.hasOwn(q.filters!, alias.field + ".keyword")) {
+    throw new UpstreamError("resolve_aliases requires a historical mandi State filter of Kerala or Keralam. Otherwise use exact matching.", "api");
+  }
+  if ("sort" in q && Object.keys(q.sort ?? {}).length) {
+    throw new UpstreamError("Combined pages use registry order. Omit sort or sort each exact spelling separately.", "api");
+  }
+  return alias;
+}
+
+function resultHints(q: RecordsQuery | SummaryQuery, total: number | undefined, close: string | undefined, notes: string[], counts: unknown) {
+  if (q.resolve_aliases) {
+    const alias = aliasFor(q.resource_id, q.filters)!;
+    const totals = counts as Record<string, number>;
+    notes.push("Combined exact spellings in registry order. All observations retained. State groups use Kerala.");
+    if (!total) notes.push("Neither spelling matched these filters.");
+    return {
+      suggestions: [],
+      filter_resolution: {
+        field: alias.field, requested: q.filters![alias.field], resolution: "dataset_alias",
+        queried_values: alias.values, matched_values: alias.values.filter(v => totals[v] > 0),
+        matching_records_by_value: totals, canonical_value: alias.values[0],
+      },
+    };
+  }
   if (aliasFor(q.resource_id, q.filters)) {
-    notes.push("Historical Kerala and Keralam records overlap by date. Coverage refers only to the exact filter. Check both spellings.");
+    notes.push("Historical Kerala and Keralam records overlap by date. Coverage refers only to the exact filter. Use resolve_aliases=true for both spellings.");
   }
   if (total !== 0 || !q.filters || !Object.keys(q.filters).length) return { suggestions: [] };
   const suggestions = filterSuggestions(q.resource_id, q.filters);
@@ -675,13 +791,17 @@ function emptyResultHints(q: RecordsQuery | SummaryQuery, total: number | undefi
   return { suggestions };
 }
 
-function summaryLimit(total: number | undefined, read: number, limit: number, notes: string[]) {
+function summaryLimit(total: number | undefined, read: number, limit: number, notes: string[], pageBudgetHit = false) {
   if (typeof total !== "number") {
     notes.push("The upstream response omitted the total. Coverage is unknown.");
     return {};
   }
   if (read >= total) return {};
   const prefix = `These figures cover ${read} of the ${total} matching records. These are the first rows retrieved, not a random sample. `;
+  if (pageBudgetHit) {
+    notes.push(prefix + `The shared ${SUMMARY_MAX_PAGES}-page limit was reached. Narrow the filters or partition the query.`);
+    return { reason: "server_limit" };
+  }
   if (read < limit) {
     notes.push(prefix + "The upstream pages returned fewer rows than requested. Retry or query smaller partitions.");
     return { reason: "upstream_shortfall" };
